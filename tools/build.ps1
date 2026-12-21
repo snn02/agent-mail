@@ -18,7 +18,10 @@ if ($sign.Status -ne 'Valid' -or $sign.SignerCertificate.Subject -notlike 'CN=Py
 New-Item -ItemType Directory "$runtime/agent_mail" | Out-Null
 Copy-Item agent_mail/__init__.py,agent_mail/cli.py,agent_mail/credentials.py,agent_mail/delivery.py,agent_mail/inbox.py,agent_mail/settings.py "$runtime/agent_mail"
 Copy-Item main.py $runtime
-Copy-Item tools/agent-mail.cmd,README.md $stage
+Copy-Item tools/agent-mail.cmd,README.md,install-skill.ps1 $stage
+New-Item -ItemType Directory "$stage/skills/agent-mail/agents" -Force | Out-Null
+Copy-Item skills/agent-mail/SKILL.md "$stage/skills/agent-mail"
+Copy-Item skills/agent-mail/agents/openai.yaml "$stage/skills/agent-mail/agents"
 New-Item -ItemType Directory "$stage/examples" | Out-Null
 Copy-Item examples/account.json,examples/draft.json,examples/read.json "$stage/examples"
 & $python -I -B -m unittest discover -s tests -v
@@ -28,7 +31,8 @@ if ($LASTEXITCODE) {throw 'Startup failed'}
 & "$stage/agent-mail.cmd" read --help
 if ($LASTEXITCODE) {throw 'Help failed'}
 $filename = 'agent-mail-windows-x64.zip'
-[IO.Compression.ZipFile]::CreateFromDirectory($stage, "$PWD/dist/$filename.tmp")
-Move-Item -Force -LiteralPath "dist/$filename.tmp" -Destination "dist/$filename"
+[IO.Compression.ZipFile]::CreateFromDirectory($stage, "$PWD/dist/$filename.tmp.zip")
+& "$PSScriptRoot/test-skill.ps1" -Package "$PWD/dist/$filename.tmp.zip"
+Move-Item -Force -LiteralPath "dist/$filename.tmp.zip" -Destination "dist/$filename"
 $hash = (Get-FileHash "dist/$filename" -Algorithm SHA256).Hash.ToLowerInvariant()
 "$hash  $filename" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
