@@ -1,0 +1,6 @@
+{
+  "from": "robot@example.com",
+  "subject": "отчёт",
+  "since": "2026-12-01",
+  "before": "2027-01-01"
+}

@@ -1,0 +1,95 @@
+import argparse
+import imaplib
+import json
+import smtplib
+import sqlite3
+import sys
+
+from . import VERSION
+from .delivery import send
+from .inbox import journal, receive, remember
+from .settings import account, query, read_json, require, Problem
+
+
+class Parser(argparse.ArgumentParser):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, allow_abbrev=False, **kwargs)
+
+    def error(self, message):
+        raise Problem("Проверьте аргументы команды. Справка: " + self.prog + " --help")
+
+
+def parse(argv):
+    cli = Parser(prog="agent-mail", description="Почта для Windows. Вывод JSON UTF-8.",
+                 epilog="Пример: agent-mail read --account work --config read.local.json")
+    cli.add_argument("--version", action="version", version="%(prog)s " + VERSION)
+    sub = cli.add_subparsers(dest="command", required=True)
+    for name, description in [
+        ("check", "Проверить вход по IMAP"),
+        ("preview", "Показать заголовки новых непрочитанных писем"),
+        ("read", "Получить новые непрочитанные письма"),
+        ("send", "Проверить письмо или отправить с --confirm"),
+        ("ack", "Подтвердить обработку после read --defer-ack"),
+    ]:
+        p = sub.add_parser(name, help=description, description=description)
+        if name != "ack":
+            p.add_argument("--account", required=True, help="имя профиля из LocalAppData")
+        if name in ("preview", "read"):
+            p.add_argument("--config", help="файл JSON с фильтрами или - для stdin")
+        if name == "read":
+            p.add_argument("--raw", action="store_true", help="выдать исходник MIME в base64")
+            p.add_argument("--defer-ack", action="store_true", help="отложить запись о получении до ack")
+        if name == "send":
+            p.add_argument("--draft", required=True, help="JSON с to, subject, body или - для stdin")
+            p.add_argument("--confirm", action="store_true", help="отправить одно письмо через SMTP")
+        if name == "ack":
+            p.add_argument("--input", required=True, help="JSON с массивом receipts или - для stdin")
+    return cli.parse_args(argv or ["--help"])
+
+
+def emit(result, error=False):
+    print(json.dumps(result, ensure_ascii=False), file=sys.stderr if error else sys.stdout, flush=True)
+
+
+def run(args):
+    cmd = args.command
+    if cmd == "ack":
+        data = read_json(args.input)
+        require(set(data) == {"receipts"})
+        with journal() as db:
+            result = remember(db, data["receipts"])
+        emit(result)
+        return 0
+    profile = account(args.account, "smtp" if cmd == "send" else "imap")
+    if cmd == "send":
+        emit(send(profile, read_json(args.draft), args.confirm))
+    elif cmd == "check":
+        emit(receive(profile, None, None))
+    else:
+        config = query(read_json(args.config) if args.config else {})
+        with journal() as db:
+            result = receive(profile, config, db, preview=cmd == "preview", raw=getattr(args, "raw", False))
+            if cmd == "read" and not args.defer_ack and result["messages"]:
+                remember(db, [row["receipt"] for row in result["messages"]])
+            emit(result)
+            if result["errors"]:
+                emit({"error": "Частичный результат. Проверьте errors в JSON."}, True)
+                return 6
+    return 0
+
+
+def main(argv=None):
+    try:
+        return run(parse(sys.argv[1:] if argv is None else argv))
+    except Problem as exc:
+        message, code = str(exc), exc.code
+    except KeyboardInterrupt:
+        message, code = "Прервано. Проверьте состояние перед повтором.", 130
+    except sqlite3.Error:
+        message, code = "Журнал получения занят или недоступен. Проверьте LocalAppData.", 1
+    except (imaplib.IMAP4.error, smtplib.SMTPException, OSError):
+        message, code = "Проверьте сеть, TLS и вход. Перед повтором отправки проверьте доставку.", 4
+    except Exception:
+        message, code = "Ошибка обработки. Проверьте входные данные и совместимость версии.", 1
+    emit({"error": message, "code": code}, True)
+    return code
