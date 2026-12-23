@@ -1,4 +1,4 @@
-param([string]$StableTag = "")
+param([ValidateNotNullOrEmpty()][string]$StableTag)
 # Run in PowerShell 7 from a trusted checkout.
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
@@ -33,7 +33,9 @@ if ($LASTEXITCODE) {throw 'Startup failed'}
 if ($LASTEXITCODE) {throw 'Help failed'}
 $filename = 'agent-mail-windows-x64.zip'
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, "$stage.zip")
-& $python -I -B "$PSScriptRoot/verify_package.py" "$stage.zip" $cache "--stable=$StableTag"
+$options = @()
+if ($PSBoundParameters.ContainsKey('StableTag')) { $options += "--stable=$StableTag" }
+& $python -I -B "$PSScriptRoot/verify_package.py" "$stage.zip" $cache --pwsh "$PSHOME/pwsh.exe" @options
 if ($LASTEXITCODE) {throw 'Package verification failed'}
 & "$PSScriptRoot/test-skill.ps1" -Package "$stage.zip"
 Move-Item -Force -LiteralPath "$stage.zip" -Destination "dist/$filename"

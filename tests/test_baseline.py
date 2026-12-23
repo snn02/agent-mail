@@ -17,6 +17,8 @@ class BaselineTests(unittest.TestCase):
     def test_bad_version_or_stale_pin_stops_before_download(self):
         with patch("urllib.request.urlopen") as download:
             with self.assertRaises(SystemExit):
+                package.previous_release(Path("."), "")
+            with self.assertRaises(SystemExit):
                 package.previous_release(Path("."), "v999.0.0")
             with (
                 patch.object(package, "BASELINE", ("latest", "x", "bad")),

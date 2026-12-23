@@ -30,7 +30,7 @@ BASELINE = (
 def previous_release(directory, stable=None):
     tag, filename, digest = BASELINE
     require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag), "Invalid baseline version")
-    require(not stable or tag == stable, "Outdated upgrade baseline")
+    require(stable is None or tag == stable, "Outdated upgrade baseline")
     path = directory / f"agent-mail-{tag}.zip"
 
     def verify_hash(candidate):
@@ -95,7 +95,7 @@ def verify(package, runtime):
     print(f"ZIP verified: {len(expected)} files")
 
 
-def exercise(base, package, previous, old_version):
+def exercise(base, package, previous, old_version, pwsh):
     version = ast.literal_eval(
         Path("agent_mail/__init__.py").read_text().split("=", 1)[1].strip()
     )
@@ -168,11 +168,43 @@ def exercise(base, package, previous, old_version):
     active.rename(home / "clean")
     install(previous)
     confirm(check(old_version))
+    skill = base / ".agents/skills/agent-mail"
+    source = active / "skills/agent-mail"
+    expected_skill = {
+        name: (source / name).read_bytes()
+        for name in ("SKILL.md", "agents/openai.yaml")
+    }
+    subprocess.run(
+        [
+            pwsh,
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            str(active / "install-skill.ps1"),
+            "-UserRoot",
+            str(base),
+        ],
+        cwd=base,
+        env=env,
+        capture_output=True,
+        timeout=30,
+        check=True,
+    )
+
+    def verify_skill():
+        for name, data in expected_skill.items():
+            require(
+                (skill / name).read_bytes() == data,
+                "Previously installed skill changed",
+            )
+
+    verify_skill()
     saved = db.read_bytes()
     active.rename(backup)
     install(package)
     for expected in (version, old_version):
         folder = check(expected)
+        verify_skill()
         require(db.read_bytes() == saved, "State changed during upgrade")
         confirm(folder)
         require(db.read_bytes() == saved, "Duplicate receipt changed journal")
@@ -184,7 +216,7 @@ def exercise(base, package, previous, old_version):
             active.rename(home / "candidate")
             backup.rename(active)
     print(
-        f"Clean install, preview, update {old_version} -> {version}, rollback and state passed"
+        f"Clean install, preview, update {old_version} -> {version}, rollback, previous skill and state passed"
     )
 
 
@@ -193,8 +225,9 @@ if __name__ == "__main__":
     parser.add_argument("package")
     parser.add_argument("runtime")
     parser.add_argument("--stable")
+    parser.add_argument("--pwsh", required=True)
     args = parser.parse_args()
     verify(args.package, args.runtime)
     previous, old_version = previous_release(Path("build"), args.stable)
     with tempfile.TemporaryDirectory(prefix="Проверка почты ") as temp:
-        exercise(Path(temp), args.package, previous, old_version)
+        exercise(Path(temp), args.package, previous, old_version, args.pwsh)
