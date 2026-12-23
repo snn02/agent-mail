@@ -1,5 +1,14 @@
 # Изменения
 
+## В подготовке — 1.5.0
+
+- [#60](https://github.com/snn02/agent-mail/issues/60), [#61](https://github.com/snn02/agent-mail/issues/61), [#62](https://github.com/snn02/agent-mail/issues/62) — отдельное разрешение профиля, проверка одной папки и просмотр текстового ответа в цепочке.
+- [#63](https://github.com/snn02/agent-mail/issues/63), [#64](https://github.com/snn02/agent-mail/issues/64), [#65](https://github.com/snn02/agent-mail/issues/65) — подтверждённое сохранение через IMAP без SMTP, общий журнал проектов, локальный статус и сверка по Message-ID.
+- [#66](https://github.com/snn02/agent-mail/issues/66) — необязательный навык различает текст в чате, проверку, запись и отправку.
+- [#58](https://github.com/snn02/agent-mail/issues/58), [#59](https://github.com/snn02/agent-mail/issues/59), [#67](https://github.com/snn02/agent-mail/issues/67) — тесты парсера IMAP, параллельных запусков, обновления с v1.4.0 и отката.
+
+Windows x64. Прежние профили не получают разрешения на запись. Сервер должен подтвердить атрибут \Drafts. Защита от повтора требует одного исправного журнала. При неизвестном результате необходима ручная сверка.
+
 ## [1.4.0](https://github.com/snn02/agent-mail/releases/tag/v1.4.0) — 23 декабря 2026 года
 
 [Проверка поставки и ретроспектива](docs/releases/v1.4.0.md)
