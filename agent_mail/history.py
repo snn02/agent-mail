@@ -4,13 +4,15 @@ import base64
 import imaplib
 from contextlib import contextmanager
 import unicodedata
-from .inbox import mailbox
+from .inbox import mailbox, checked, MONTHS, matches
+from email import policy
+from email.parser import BytesParser
 import hashlib
 import json
 import re
-from datetime import date
+from datetime import date, timedelta
 
-from .settings import Problem, require, can_history
+from .settings import Problem, require, can_history, read_json, authorize_read
 
 MAX_UID = 2**32 - 1
 
@@ -143,4 +145,219 @@ def folders(profile):
                 result.append({"folder": name, "name": title})
             elif status != "NO":
                 raise Problem("Ошибка проверки папок.", 4)
+    return out
+
+
+WINDOW = 32
+HEADER_LIMIT = 16384
+HISTORY_MAX = 2 << 20
+
+
+def expect(ok):
+    if not ok:
+        raise Problem("Не удалось проверить результат IMAP. Повторите поиск.", 4)
+
+
+def number(client, key):
+    _, data = client.response(key)
+    expect(
+        data
+        and len(data) == 1
+        and isinstance(data[0], bytes)
+        and re.fullmatch(rb"[1-9][0-9]{0,9}", data[0])
+        and int(data[0]) <= MAX_UID
+    )
+    return int(data[0])
+
+
+def examine(client, folder):
+    checked(client.select(f'"{folder}"', readonly=True))
+    return number(client, "UIDVALIDITY")
+
+
+def candidates(client, low, high, since, before):
+    def day(d):
+        return f"{d.day:02}-{MONTHS[d.month - 1]}-{d.year:04}"
+
+    if low > high:
+        return []
+    data = checked(
+        client.uid(
+            "search",
+            None,
+            "UID",
+            f"{low}:{high}",
+            "UNDELETED",
+            "SINCE",
+            day(since),
+            "BEFORE",
+            day(before),
+        )
+    )
+    expect(
+        len(data) == 1 and isinstance(data[0], bytes) and len(data[0]) <= WINDOW * 11
+    )
+    tokens = data[0].split()
+    expect(
+        len(tokens) <= WINDOW
+        and len(set(tokens)) == len(tokens)
+        and all(
+            re.fullmatch(rb"[1-9][0-9]{0,9}", s) and low <= int(s) <= high
+            for s in tokens
+        )
+    )
+    return sorted(map(int, tokens), reverse=True)
+
+
+class Skipped(Problem):
+    """Message exceeds limits or cannot be decoded."""
+
+
+def peek(client, uid, section, limit):
+    fields = f"(UID FLAGS RFC822.SIZE BODY.PEEK[{section}]<0.{limit + 1}>)"
+    data = checked(client.uid("fetch", str(uid), fields))
+    expect(
+        len(data) == 2
+        and isinstance(data[0], tuple)
+        and len(data[0]) == 2
+        and isinstance(data[1], bytes)
+    )
+    prefix, raw = data[0]
+    expect(isinstance(prefix, bytes) and isinstance(raw, bytes))
+    meta = prefix + b" " + data[1]
+
+    def field(pattern):
+        found = re.findall(pattern, meta, re.I)
+        expect(len(found) == 1)
+        return found[0]
+
+    expect(field(rb"\bUID\s+([0-9]+)\b") == str(uid).encode())
+    flags = field(rb"\bFLAGS\s+\(([^)]*)\)").lower().split()
+    expect(b"\\deleted" not in flags)
+    size = field(rb"\bRFC822\.SIZE\s+([0-9]{1,12})\b")
+    if len(raw) > limit:
+        raise Skipped("Превышен размер.", 4)
+    expect(section or len(raw) == int(size))
+    return raw, int(size), b"\\seen" in flags
+
+
+def metadata(client, profile, name, parts):
+    folder, validity, uid, since, before = parts
+    head, size, seen = peek(
+        client,
+        uid,
+        "HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO)",
+        HEADER_LIMIT,
+    )
+    if (
+        not 0
+        < size
+        <= min(profile["policy"].get("max_message_bytes", HISTORY_MAX), HISTORY_MAX)
+    ):
+        raise Skipped("Превышен размер.", 4)
+    expect(head.endswith(b"\r\n\r\n") or head == b"\r\n")
+    try:
+        msg = BytesParser(policy=policy.default).parsebytes(head, headersonly=True)
+        expect(not msg.defects)
+        origin = msg["From"]
+        sender = (
+            origin.addresses[0].addr_spec
+            if origin
+            and len(origin.addresses) == 1
+            and len(msg.get_all("From")) == 1
+            and not origin.defects
+            else ""
+        )
+        row = {
+            "id": reference(profile, name, *parts),
+            "folder": folder,
+            "from": sender,
+            "subject": str(msg.get("Subject", "")),
+            "date": str(msg.get("Date", "")),
+            "size": size,
+            "seen": seen,
+        }
+        return row, msg
+    except (
+        ValueError,
+        TypeError,
+        AttributeError,
+        LookupError,
+        RecursionError,
+        IndexError,
+    ):
+        raise Skipped("Не удалось разобрать заголовок.", 4) from None
+
+
+def search(profile, name, path):
+    names = authorized_folders(profile)
+    obj = read_json(path)
+    require(
+        set(obj) <= {"folder", "since", "before", "limit", "from", "subject", "cursor"}
+    )
+    require("cursor" not in obj or obj["cursor"])
+    cursor = obj.pop("cursor", "")
+    require(isinstance(cursor, str))
+    limits = profile["policy"]
+    obj.setdefault("limit", min(20, limits.get("limit", 100)))
+    explicit = "since" in obj
+    if "before" not in obj:
+        obj["before"] = str(
+            min(limits.get("before", date.max), date.today() + timedelta(days=1))
+        )
+    config = authorize_read(profile, obj, False)
+    folder = config["folder"]
+    require(folder in names and config["limit"] <= WINDOW)
+    before = config["before"]
+    since = (
+        config["since"]
+        if explicit
+        else max(
+            config.get("since", date.min),
+            date.fromordinal(max(1, before.toordinal() - 30)),
+        )
+    )
+    if (before - since).days > 366:
+        # Never silently change an explicit bound.
+        raise Problem("Запросите период до 366 дней.")
+    period(profile, since, before)
+    rule = config["filters"][0]
+    filters = [rule, config["limit"]]
+    if cursor:
+        saved = resolve(profile, name, cursor, filters)
+        require((saved[0], saved[3], saved[4]) == (folder, since, before))
+    out = {
+        "messages": [],
+        "errors": [],
+        "cursor": None,
+        "more": False,
+        "since": str(since),
+        "before": str(before),
+    }
+    with session(profile, out) as client:
+        validity = examine(client, folder)
+        if cursor:
+            check_validity(validity, saved[1])
+            high = saved[2]
+        else:
+            high = number(client, "UIDNEXT") - 1
+        low = max(1, high - WINDOW + 1)
+        remaining = low - 1
+        for uid in candidates(client, low, high, since, before):
+            if len(out["messages"]) >= config["limit"]:
+                remaining = uid
+                break
+            try:
+                row, _ = metadata(
+                    client, profile, name, (folder, validity, uid, since, before)
+                )
+                if matches(rule, row["from"], row["subject"]):
+                    out["messages"].append(row)
+            except Skipped:
+                out["errors"].append("Не удалось проверить письмо в пределах лимитов.")
+        if remaining:
+            out["more"] = True
+            out["cursor"] = reference(
+                profile, name, folder, validity, remaining, since, before, filters
+            )
     return out

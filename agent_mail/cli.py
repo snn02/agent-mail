@@ -39,6 +39,7 @@ def parse(argv):
     sub = cli.add_subparsers(dest="command", required=True)
     for name, description in [
         ("doctor", "Показать локальные возможности профиля без сети и чтения пароля"),
+        ("search", "Искать письма в истории в пределах политики"),
         ("folders", "Проверить доступные папки истории"),
         ("check", "Проверить вход по IMAP"),
         ("preview", "Показать заголовки новых непрочитанных писем"),
@@ -62,6 +63,12 @@ def parse(argv):
             )
         if name in ("preview", "read"):
             p.add_argument("--config", help="файл JSON с фильтрами или - для stdin")
+        if name == "search":
+            p.add_argument(
+                "--config",
+                required=True,
+                help="JSON поиска или - для stdin, например {}",
+            )
         if name == "read":
             p.add_argument(
                 "--raw",
@@ -116,8 +123,12 @@ def run(args):
         if args.history:
             result["history"] = can_history(profile)
         emit(result)
-    elif cmd == "folders":
-        output = history.folders(profile)
+    elif cmd in ("folders", "search"):
+        output = (
+            history.folders(profile)
+            if cmd == "folders"
+            else history.search(profile, args.account, args.config)
+        )
         emit(output)
         if output["errors"]:
             emit({"error": "Частичный результат. Проверьте errors в JSON."}, True)
