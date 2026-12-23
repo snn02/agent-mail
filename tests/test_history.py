@@ -120,3 +120,149 @@ class HistoryCLI(unittest.TestCase):
         self.assertEqual(out["folders"], [{"name": "INBOX", "folder": "INBOX"}])
         self.assertTrue(out["errors"])
         self.assertNotIn("private", str(out))
+
+    def fake(self, items=None, **limits):
+        self.use_profile(policy={"allow_history": True, **limits})
+        self.items = (
+            items
+            if items is not None
+            else {1: self.message("Первый"), 2: self.message("Отчёт")}
+        )
+        self.validity = 123
+        self.high = max(self.items, default=0)
+        self.examined = []
+        self.bodies = []
+        self.excluded = set()
+
+        def select(name, readonly):
+            self.assertTrue(readonly)
+            self.examined.append(name)
+            return "OK", [b"2"]
+
+        def response(key):
+            self.assertIn(key, ("UIDVALIDITY", "UIDNEXT"))
+            return key, [
+                str(self.validity if key == "UIDVALIDITY" else self.high + 1).encode()
+            ]
+
+        self.session.select.side_effect = select
+        self.session.response.side_effect = response
+        self.session.uid.side_effect = self.transport
+
+    @staticmethod
+    def message(subject, body="Текст", extra=""):
+        from email.message import EmailMessage
+        from email.policy import SMTP
+
+        msg = EmailMessage(policy=SMTP)
+        msg["From"] = "user@example.org"
+        msg["Subject"] = subject
+        if extra:
+            for key, value in extra.items():
+                msg[key] = value
+        msg.set_content(body)
+        return msg.as_bytes()
+
+    def transport(self, command, *args):
+        if command == "search":
+            self.assertEqual(args[:2], (None, "UID"))
+            self.assertEqual(args[3:5], ("UNDELETED", "SINCE"))
+            self.assertEqual(args[6], "BEFORE")
+            lo, hi = map(int, args[2].split(":"))
+            self.assertLess(hi - lo, 32)
+            return "OK", [
+                " ".join(
+                    str(i)
+                    for i in self.items
+                    if lo <= i <= hi and i not in self.excluded
+                ).encode()
+            ]
+        self.assertEqual(command, "fetch")
+        uid = int(args[0])
+        msg = self.items[uid]
+        if isinstance(msg, Exception):
+            raise msg
+        self.assertIn("BODY.PEEK[", args[1])
+        if "HEADER.FIELDS" in args[1]:
+            raw = msg.partition(b"\r\n\r\n")[0] + b"\r\n\r\n"
+            section = (
+                "HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO)"
+            )
+        else:
+            self.bodies.append(uid)
+            raw = msg
+            section = ""
+        flags = "\\Seen" if uid % 2 == 0 else ""
+        meta = f"1 (UID {uid} FLAGS ({flags}) RFC822.SIZE {len(msg)} BODY[{section}]<0> {{{len(raw)}}}"
+        return "OK", [(meta.encode(), raw), b")"]
+
+    def search(self, expected=0, **data):
+        return self.call("search", "--config", "-", data=data, expected=expected)
+
+    def test_search_pages(self):
+        self.fake()
+        out = self.search(limit=1)
+        self.assertTrue(out["more"])
+        row = out["messages"][0]
+        self.assertTrue(row["seen"])
+        self.assertEqual(row["subject"], "Отчёт")
+        self.assertNotIn("body", row)
+        self.assertFalse(
+            self.search(limit=1, cursor=out["cursor"])["messages"][0]["seen"]
+        )
+        self.imap.reset_mock()
+        for change in (
+            {"subject": "other"},
+            {"limit": 2},
+            {"since": "1999-01-01"},
+            {"cursor": "bad"},
+        ):
+            self.search(expected=2, **({"limit": 1, "cursor": out["cursor"]} | change))
+        self.imap.assert_not_called()
+        self.validity += 1
+        self.search(expected=4, limit=1, cursor=out["cursor"])
+        self.assertEqual(self.bodies, [])
+        self.assertFalse((self.path.parents[1] / "receipts.sqlite3").exists())
+
+    def test_search_filters_dates_and_limits(self):
+        self.call("search", "--config", "missing.json", expected=2)
+        self.fake(limit=3)
+        for obj in (
+            {"limit": 4},
+            {"folder": "other"},
+            {"raw": True},
+            {"subject": "bad\n"},
+            {"since": "2024-01-01", "before": "2025-01-02"},
+            {"allow_history": True},
+        ):
+            self.search(expected=2, **obj)
+        self.imap.assert_not_called()
+        result = self.search(
+            subject="ОТЧ",
+            since="2024-01-01",
+            before="2025-01-01",
+            **{"from": "USER@example.org"},
+        )
+        self.assertEqual(len(result["messages"]), 1)
+        self.assertEqual(
+            self.session.uid.call_args_list[0].args[-3:],
+            ("01-Jan-2024", "BEFORE", "01-Jan-2025"),
+        )
+        self.assertEqual(self.search(subject="absent")["messages"], [])
+        self.high = 1000
+        out = self.search()
+        self.assertTrue(out["more"])
+        self.assertEqual(out["messages"], [])
+        self.high = 0
+        self.assertFalse(self.search()["more"])
+
+    def test_search_failures(self):
+        self.fake()
+        self.items[1] = OSError("private")
+        out = self.search(expected=6)
+        self.assertEqual(len(out["messages"]), 1)
+        self.assertNotIn("private", str(out))
+        self.items[2] = OSError("private")
+        self.search(expected=4)
+        self.session.uid.side_effect = lambda *args: ("OK", [b"99"])
+        self.search(expected=4)
