@@ -1,6 +1,8 @@
 # Изменения
 
-## В подготовке — 1.5.0
+## [1.5.0](https://github.com/snn02/agent-mail/releases/tag/v1.5.0) — 23 декабря 2026 года
+
+[Проверка поставки и ретроспектива](docs/releases/v1.5.0.md)
 
 - [#60](https://github.com/snn02/agent-mail/issues/60), [#61](https://github.com/snn02/agent-mail/issues/61), [#62](https://github.com/snn02/agent-mail/issues/62) — отдельное разрешение профиля, проверка одной папки и просмотр текстового ответа в цепочке.
 - [#63](https://github.com/snn02/agent-mail/issues/63), [#64](https://github.com/snn02/agent-mail/issues/64), [#65](https://github.com/snn02/agent-mail/issues/65) — подтверждённое сохранение через IMAP без SMTP, общий журнал проектов, локальный статус и сверка по Message-ID.
