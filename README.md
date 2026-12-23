@@ -115,16 +115,18 @@ preview читает только заголовки. read возвращает 
 
 ## Ответ в серверных черновиках с версии 1.5
 
-Для записи без отправки владелец выбирает mode=drafts, IMAP без SMTP и политику, например `{"allow_history":true,"draft_folder":"Drafts"}`. Наличие full само по себе права записи не даёт. Владелец отдельно разрешает папку. Сервер должен подтвердить её назначение. [Порядок работы и восстановление после сбоя](docs/drafts.md).
+Для записи без отправки владелец выбирает mode=drafts, IMAP без SMTP и политику, например `{"allow_history":true,"draft_folder":"Drafts"}`. Наличие full само по себе права записи не даёт. Владелец отдельно разрешает папку. Сервер должен подтвердить её назначение. [Порядок работы и восстановление после сбоя](https://github.com/snn02/agent-mail/blob/main/docs/drafts.md).
 
 Пример PowerShell 7 для разрешённого профиля. Задайте $id из результата search. Для новой операции сохраните один ключ, чтобы проверить результат из любого проекта.
 
 ```powershell
-agent-mail doctor --account work --history --drafts
+$mail = Join-Path $env:LOCALAPPDATA 'agent-mail\bin\agent-mail.cmd'
+$info = & $mail doctor --account work --history --drafts
 if ($LASTEXITCODE) { throw 'Проверьте версию и профиль' }
-# Продолжайте только при history=true и drafts=true
+$rights = $info | ConvertFrom-Json
+if (!$rights.history -or !$rights.drafts) { throw 'Запись недоступна' }
 $request = @{key=[guid]::NewGuid().ToString('N'); id=$id; to='team@example.org'; subject='Ответ'; body='Срок согласован.'}
-$raw = $request | ConvertTo-Json -Compress | agent-mail draft preview --account work --input -
+$raw = $request | ConvertTo-Json -Compress | & $mail draft preview --account work --input -
 if ($LASTEXITCODE) { throw 'Просмотр недоступен' }
 $view = $raw | ConvertFrom-Json
 $view
@@ -134,13 +136,13 @@ $view
 
 ```powershell
 $request.confirmation = $view.confirmation
-$request | ConvertTo-Json -Compress | agent-mail draft create --account work --input - --confirm
+$request | ConvertTo-Json -Compress | & $mail draft create --account work --input - --confirm
 ```
 
 При обрыве или коде 5 остановитесь и проверьте состояние по исходному ключу. Для отдельной сверки по сети есть --check. При unknown не повторяйте запись с другим ключом.
 
 ```powershell
-@{key=$request.key} | ConvertTo-Json -Compress | agent-mail draft status --account work --input -
+@{key=$request.key} | ConvertTo-Json -Compress | & $mail draft status --account work --input -
 ```
 
 ## Проверить исходящее письмо
