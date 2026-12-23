@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import unicodedata
 from .inbox import mailbox, checked, MONTHS, matches
 from email import policy
+from email.errors import MessageError
 from email.parser import BytesParser
 import hashlib
 import json
@@ -361,3 +362,71 @@ def search(profile, name, path):
                 profile, name, folder, validity, remaining, since, before, filters
             )
     return out
+
+
+TEXT_LIMIT = 16384
+
+
+def plain(part, depth=0):
+    """Only the main text/plain branch, never adjacent files or forwarded mail."""
+    if depth > 16 or part.defects:
+        raise ValueError
+    if (
+        part.get_filename() is not None
+        or part.get_content_disposition() not in (None, "inline")
+        or len(part.get_all("Content-Disposition", [])) > 1
+        or len(part.get_all("Content-Type", [])) > 1
+    ):
+        return None
+    content = part.get_content_type()
+    if content == "text/plain":
+        body = part.get_content(errors="strict")
+        if part.defects or not isinstance(body, str):
+            raise ValueError
+        return body
+    if content in ("multipart/alternative", "multipart/mixed"):
+        for child in part.iter_parts():
+            body = plain(child, depth + 1)
+            if body is not None or content == "multipart/mixed":
+                return body
+    return None
+
+
+def read_text(client, uid, row):
+    raw, size, _ = peek(client, uid, "", row["size"])
+    expect(size == row["size"])
+    try:
+        text = plain(BytesParser(policy=policy.default).parsebytes(raw))
+    except (
+        ValueError,
+        TypeError,
+        AttributeError,
+        LookupError,
+        RecursionError,
+        IndexError,
+        KeyError,
+        MessageError,
+    ):
+        raise Problem("Не удалось разобрать текст письма.", 4) from None
+    row.update(
+        body=(text or "")[:TEXT_LIMIT],
+        text_available=text is not None,
+        truncated=len(text or "") > TEXT_LIMIT,
+    )
+
+
+def selected(client, profile, name, parts):
+    folder, validity, uid, since, before = parts
+    check_validity(examine(client, folder), validity)
+    expect(candidates(client, uid, uid, since, before) == [uid])
+    row, head = metadata(client, profile, name, parts)
+    read_text(client, uid, row)
+    return row, head
+
+
+def get(profile, name, value):
+    authorized_folders(profile)
+    parts = resolve(profile, name, value)
+    with mailbox(profile) as client:
+        row, _ = selected(client, profile, name, parts)
+    return {"message": row}

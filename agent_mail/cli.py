@@ -40,6 +40,7 @@ def parse(argv):
     for name, description in [
         ("doctor", "Показать локальные возможности профиля без сети и чтения пароля"),
         ("search", "Искать письма в истории в пределах политики"),
+        ("get", "Прочитать текст письма из истории по id без изменения флагов"),
         ("folders", "Проверить доступные папки истории"),
         ("check", "Проверить вход по IMAP"),
         ("preview", "Показать заголовки новых непрочитанных писем"),
@@ -63,6 +64,10 @@ def parse(argv):
             )
         if name in ("preview", "read"):
             p.add_argument("--config", help="файл JSON с фильтрами или - для stdin")
+        if name == "get":
+            p.add_argument(
+                "--id", required=True, help="идентификатор результата search"
+            )
         if name == "search":
             p.add_argument(
                 "--config",
@@ -123,6 +128,8 @@ def run(args):
         if args.history:
             result["history"] = can_history(profile)
         emit(result)
+    elif cmd == "get":
+        emit(history.get(profile, args.account, args.id))
     elif cmd in ("folders", "search"):
         output = (
             history.folders(profile)
