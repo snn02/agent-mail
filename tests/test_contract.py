@@ -206,6 +206,15 @@ class ContractTest(unittest.TestCase):
         self.imap.assert_not_called()
         self.password.assert_not_called()
 
+    def test_denied_send_does_not_open_draft(self):
+        for changes in ({"mode": "read-only"}, {"smtp": None}):
+            self.use_profile(**changes)
+            with patch("agent_mail.cli.read_json") as reader:
+                self.call("send", "--draft", "external.json", "--confirm", expected=2)
+                reader.assert_not_called()
+        self.send_password.assert_not_called()
+        self.smtp.assert_not_called()
+
     def test_invalid_profile_never_grants_send(self):
         for changes in (
             {"mode": "FULL"},

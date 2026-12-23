@@ -8,7 +8,7 @@ import sys
 from . import VERSION
 from .delivery import send
 from .inbox import journal, receive, remember
-from .settings import account, query, read_json, require, Problem, modern
+from .settings import account, query, read_json, require, Problem, modern, can_send
 
 
 class Parser(argparse.ArgumentParser):
@@ -92,6 +92,8 @@ def run(args):
         return 0
     profile = account(args.account, None if cmd == "send" else "imap")
     if cmd == "send":
+        if args.confirm:
+            require(can_send(profile), "Отправка недоступна для профиля.")
         emit(send(profile, read_json(args.draft), args.confirm))
     elif cmd == "check":
         emit(receive(profile, None, None))
