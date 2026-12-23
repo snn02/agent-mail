@@ -21,6 +21,8 @@ class FolderWire(test_protocol.Wire):
             payload = b'* LIST (\\Drafts) "/" ' + self.target + b"\r\n"
             if self.mode == "duplicate":
                 payload *= 2
+            elif self.mode == "repeated_role":
+                payload = payload.replace(b"\\Drafts", b"\\Drafts \\Drafts")
             elif self.mode == "two_roles":
                 payload = payload.replace(b"\\Drafts", b"\\Drafts \\Sent")
             elif self.mode == "missing":
@@ -92,6 +94,7 @@ class CheckWireTest(unittest.TestCase):
         for mode, code, reason in (
             ("ok", 0, None),
             ("duplicate", 4, "unverified"),
+            ("repeated_role", 4, "unverified"),
             ("missing", 4, "unverified"),
             ("other", 4, "unverified"),
             ("two_roles", 4, "unverified"),
@@ -139,3 +142,56 @@ class CheckWireTest(unittest.TestCase):
                 self.assertEqual(client.calls, calls + [b"LOGOUT"])
                 self.assertEqual(saved, journal.read_bytes())
         self.smtp.assert_not_called()
+
+    def test_external_streams(self):
+        import json
+        import subprocess
+        import sys
+        from pathlib import Path
+        import agent_mail
+
+        self.enabled()
+        package = Path(agent_mail.__file__).resolve().parents[1]
+        tests = Path(__file__).resolve().parent
+        program = """import sys,runpy
+from unittest.mock import patch
+sys.path[:0]=sys.argv[1:3]
+from test_check_wire import FolderWire
+wire=FolderWire(sys.argv[3],"Drafts")
+sys.argv=[sys.argv[4],"check","--drafts","--account","test"]
+with patch("socket.create_connection",side_effect=AssertionError),patch("agent_mail.inbox.password_from_windows",return_value="private"),patch("agent_mail.inbox.imaplib.IMAP4_SSL",return_value=wire):
+    runpy.run_path(sys.argv[0],run_name="__main__")
+"""
+        for mode, code in (("ok", 0), ("repeated_role", 4)):
+            p = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-B",
+                    "-c",
+                    program,
+                    package,
+                    tests,
+                    mode,
+                    package / "main.py",
+                ],
+                capture_output=True,
+                timeout=20,
+            )
+            self.assertEqual(p.returncode, code)
+            self.assertFalse(p.stdout if code else p.stderr)
+            raw = p.stderr if code else p.stdout
+            self.assertNotIn(b"private", raw)
+            self.assertNotIn(b"example.org", raw)
+            result = json.loads(raw)
+            if code:
+                self.assertEqual(result["reason"], "unverified")
+            else:
+                self.assertEqual(
+                    result,
+                    {
+                        "connected": True,
+                        "draft_folder_verified": True,
+                        "append_checked": False,
+                    },
+                )
