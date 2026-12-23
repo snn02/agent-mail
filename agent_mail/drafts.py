@@ -1,8 +1,7 @@
 """Server-side reply drafts, separate from SMTP and queue receipts."""
 
 import re
-import hashlib
-import json
+from .operations import fingerprint
 from email.parser import BytesParser
 from email.message import EmailMessage
 from email.policy import SMTP
@@ -41,12 +40,6 @@ def destination(client, profile):
 
 
 MAX_TEXT = 64 * 1024
-
-
-def fingerprint(value):
-    return hashlib.sha256(
-        json.dumps(value, default=str, sort_keys=True).encode()
-    ).hexdigest()
 
 
 def validate_key(data):
