@@ -1,5 +1,13 @@
 # Изменения
 
+## В подготовке — 1.6.0
+
+- [#79](https://github.com/snn02/agent-mail/issues/79), [#80](https://github.com/snn02/agent-mail/issues/80) — команда `check --drafts` проверяет назначение одной настроенной папки по IMAP без выбора письма, чтения переписки и записи.
+- [#29](https://github.com/snn02/agent-mail/issues/29), [#83](https://github.com/snn02/agent-mail/issues/83), [#86](https://github.com/snn02/agent-mail/issues/86) — отдельно описаны права на сервере, локальная проверка, порядок сетевой диагностики и остановка при отказе. Обновлён необязательный навык.
+- [#78](https://github.com/snn02/agent-mail/issues/78), [#81](https://github.com/snn02/agent-mail/issues/81), [#82](https://github.com/snn02/agent-mail/issues/82), [#84](https://github.com/snn02/agent-mail/issues/84) — синтетические проверки протокола, примеров PowerShell из ZIP, перехода с v1.5.0 и возврата.
+
+Windows x64. Проверка не доказывает право записи. Команда не изменяет профиль, журналы и состояние писем. Для подключения нужно отдельное поручение.
+
 ## [1.5.0](https://github.com/snn02/agent-mail/releases/tag/v1.5.0) — 23 декабря 2026 года
 
 [Проверка поставки и ретроспектива](docs/releases/v1.5.0.md)
