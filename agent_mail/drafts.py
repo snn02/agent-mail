@@ -270,7 +270,12 @@ def observe(client, profile, item):
     if uid > MAX_UID:
         return False
     maximum = min(policy.get("max_message_bytes", 128 * 1024), 128 * 1024)
-    raw, size, _ = peek(client, uid, "HEADER.FIELDS (MESSAGE-ID)", min(maximum, 1024))
+    result = peek(
+        client, uid, "HEADER.FIELDS (MESSAGE-ID)", min(maximum, 1024), draft=True
+    )
+    if result is None:
+        return False
+    raw, size, _ = result
     if not len(raw) <= size <= maximum:
         return False
     # IMAP HEADER is a substring search. Confirm exactly one field, without

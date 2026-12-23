@@ -76,8 +76,12 @@ class StatusTest(unittest.TestCase):
                     "(UID FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]<0.1025>)",
                 ),
             )
-            return "OK", [(b"1 (UID 9 FLAGS (\\Draft) RFC822.SIZE 500", literal), b")"]
+            return "OK", [
+                (b"1 (UID 9 FLAGS (" + flags + b") RFC822.SIZE 500", literal),
+                b")",
+            ]
 
+        flags = b"\\Draft"
         self.session.uid.side_effect = verify
         for hits, literal, matched in (
             (b"9", expected, True),
@@ -93,6 +97,9 @@ class StatusTest(unittest.TestCase):
                     "observation": "match" if matched else "unverified",
                 },
             )
+        hits, literal = b"9", expected
+        for flags in (b"", b"\\Seen", b"\\Draft \\Deleted"):
+            self.assertEqual(self.status("--check")["observation"], "unverified")
         self.session.uid.reset_mock()
         self.draft_validity += 1
         self.assertEqual(self.status("--check")["observation"], "unverified")
