@@ -1,0 +1,158 @@
+"""Public CLI contract, including the report loader's deferred MIME flow."""
+
+import base64
+import io
+import json
+import os
+import smtplib
+import sys
+import tempfile
+import unittest
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+from agent_mail.cli import main
+from agent_mail.settings import Problem
+from test_client import DRAFT, PROFILE, Mailbox
+
+
+class ContractTest(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        base = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        stack.enter_context(patch.dict(os.environ, {"LOCALAPPDATA": str(base)}))
+        stack.callback(os.chdir, Path.cwd())
+        os.chdir(base)
+        accounts = base / "agent-mail" / "accounts"
+        accounts.mkdir(parents=True)
+        (accounts / "test.json").write_text(json.dumps(PROFILE), encoding="utf-8")
+        self.other = base / "проект 2"
+        self.other.mkdir()
+        self.mail = Mailbox()
+        self.password = stack.enter_context(
+            patch("agent_mail.inbox.password_from_windows", return_value="hidden-test-value")
+        )
+        self.send_password = stack.enter_context(
+            patch("agent_mail.delivery.password_from_windows", return_value="hidden-test-value")
+        )
+        imap = stack.enter_context(patch("agent_mail.inbox.imaplib.IMAP4_SSL"))
+        self.session = imap.return_value.__enter__.return_value
+        self.session.login.return_value = ("OK", [b"ok"])
+        self.session.select.side_effect = self.mail.select
+        self.session.response.side_effect = self.mail.response
+        self.session.uid.side_effect = self.mail.uid
+        self.smtp = stack.enter_context(patch("agent_mail.delivery.smtplib.SMTP_SSL"))
+        stack.enter_context(patch("socket.create_connection", side_effect=AssertionError))
+
+    def call(self, cmd, *args, data=None, expected=0):
+        argv = [cmd]
+        if cmd != "ack":
+            argv += ["--account", "test"]
+        argv.extend(args)
+        stream = io.TextIOWrapper(io.BytesIO(json.dumps(data, ensure_ascii=False).encode("utf-8")))
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(sys, "stdin", stream), redirect_stdout(out), redirect_stderr(err):
+            code = main(argv)
+        self.assertEqual(expected, code, err.getvalue())
+        self.assertNotIn("hidden-test-value", out.getvalue() + err.getvalue())
+        if code:
+            error = json.loads(err.getvalue())
+            self.assertIsInstance(error, dict)
+            self.assertIsInstance(error["error"], str)
+            self.assertTrue(error["error"].strip())
+            if code != 6:
+                self.assertEqual(error["code"], code)
+                self.assertEqual(out.getvalue(), "")
+                return
+        else:
+            self.assertEqual(err.getvalue(), "")
+        return json.loads(out.getvalue())
+
+    def test_deferred_consumer(self):
+        self.assertEqual(self.call("check"), {"connected": True})
+        query = {"filters": [{"id": "daily", "subject": "ОТЧЁТ"}], "select": "daily"}
+        args = ["--config", "-"]
+        preview = self.call("preview", *args, data=query)
+        self.assertEqual(preview["checked"], 1)
+        self.assertEqual(preview["messages"][0]["filter"], "daily")
+        self.assertNotIn("receipt", preview["messages"][0])
+        self.assertEqual(self.mail.body_calls, 0)
+        batch = self.call("read", *args, "--raw", "--defer-ack", data=query)
+        self.assertEqual(batch["account"], PROFILE["account"])
+        self.assertEqual(batch["validity"], "100")
+        self.assertFalse(batch["more"])
+        row = batch["messages"][0]
+        self.assertEqual(row["uid"], "7")
+        self.assertEqual(base64.b64decode(row["eml_base64"], validate=True), self.mail.raw)
+        self.assertEqual(row["from"], "robot@example.org")
+        self.assertEqual(row["subject"], "Новый отчёт")
+        self.assertEqual(row["filter"], "daily")
+        for field in ("body", "attachments", "content_type"):
+            self.assertNotIn(field, row)
+        repeat = self.call("read", *args, "--raw", "--defer-ack", data=query)
+        self.assertEqual(repeat, batch)
+        for _ in range(2):
+            ack = self.call("ack", "--input", "-", data={"receipts": [row["receipt"]]})
+            self.assertEqual(ack, {"acknowledged": 1})
+        self.assertEqual(self.call("read")["messages"], [])
+        again = self.call("read", *args, "--raw", "--defer-ack", data=query)
+        self.assertEqual(again["messages"], [])
+        self.mail.validity = b"101"
+        normal = self.call("read")["messages"][0]
+        self.assertEqual(normal["body"].strip(), "Проверка")
+        self.assertEqual(normal["content_type"], "text/plain")
+        self.assertEqual(self.call("read")["messages"], [])
+        os.chdir(self.other)
+        self.assertEqual(self.call("read")["messages"][0]["attachments"], ["a.csv"])
+
+    def test_seen_and_partial_result(self):
+        self.mail.flags = b"\\Seen"
+        self.assertEqual(self.call("read")["messages"], [])
+        self.assertEqual(self.mail.body_calls, 0)
+        self.mail.flags = b""
+
+        def respond(cmd, *args):
+            if cmd == "search":
+                return "OK", [b"7 8"]
+            if args[0] == b"8":
+                return "NO", [b"hidden-test-value"]
+            return self.mail.uid(cmd, *args)
+
+        self.session.uid.side_effect = respond
+        batch = self.call("read", expected=6)
+        self.assertEqual([x["uid"] for x in batch["messages"]], ["7"])
+        self.assertEqual([x["uid"] for x in batch["errors"]], ["8"])
+        self.assertEqual(self.call("preview", expected=6)["messages"], [])
+
+    def test_safe_send(self):
+        args = ["send", "--draft", "-"]
+        result = self.call(*args, data=DRAFT)
+        self.assertEqual(result, {"sent": False, "from": PROFILE["account"], **DRAFT})
+        for invalid in ({"subject": "one\r\nBcc: other"}, {"to": "a@b.org,x@y.org"}):
+            self.call(*args, "--confirm", data={**DRAFT, **invalid}, expected=2)
+        self.send_password.assert_not_called()
+        self.smtp.assert_not_called()
+        client = self.smtp.return_value.__enter__.return_value
+        client.send_message.side_effect = smtplib.SMTPServerDisconnected("hidden-test-value")
+        self.call(*args, "--confirm", data=DRAFT, expected=5)
+        client.send_message.assert_called_once()
+        client.send_message.side_effect = None
+        client.send_message.return_value = {}
+        accepted = self.call(*args, "--confirm", data=DRAFT)
+        self.assertTrue(accepted["sent"])
+        self.assertEqual(accepted["to"], DRAFT["to"])
+        self.assertIn("message_id", accepted)
+
+    def test_errors(self):
+        self.call("check", "--unknown", expected=2)
+        self.call("ack", "--input", "-", data={"receipts": ["bad"]}, expected=2)
+        self.password.side_effect = Problem("Запись недоступна", 3)
+        self.call("check", expected=3)
+        self.password.side_effect = OSError("hidden-test-value")
+        self.call("check", expected=4)
+        self.password.side_effect = RuntimeError("hidden-test-value")
+        self.call("check", expected=1)
+        self.password.side_effect = KeyboardInterrupt
+        self.call("check", expected=130)
