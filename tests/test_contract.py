@@ -32,10 +32,16 @@ class ContractTest(unittest.TestCase):
         self.other.mkdir()
         self.mail = Mailbox()
         self.password = stack.enter_context(
-            patch("agent_mail.inbox.password_from_windows", return_value="hidden-test-value")
+            patch(
+                "agent_mail.inbox.password_from_windows",
+                return_value="hidden-test-value",
+            )
         )
         self.send_password = stack.enter_context(
-            patch("agent_mail.delivery.password_from_windows", return_value="hidden-test-value")
+            patch(
+                "agent_mail.delivery.password_from_windows",
+                return_value="hidden-test-value",
+            )
         )
         imap = stack.enter_context(patch("agent_mail.inbox.imaplib.IMAP4_SSL"))
         self.session = imap.return_value.__enter__.return_value
@@ -44,16 +50,24 @@ class ContractTest(unittest.TestCase):
         self.session.response.side_effect = self.mail.response
         self.session.uid.side_effect = self.mail.uid
         self.smtp = stack.enter_context(patch("agent_mail.delivery.smtplib.SMTP_SSL"))
-        stack.enter_context(patch("socket.create_connection", side_effect=AssertionError))
+        stack.enter_context(
+            patch("socket.create_connection", side_effect=AssertionError)
+        )
 
     def call(self, cmd, *args, data=None, expected=0):
         argv = [cmd]
         if cmd != "ack":
             argv += ["--account", "test"]
         argv.extend(args)
-        stream = io.TextIOWrapper(io.BytesIO(json.dumps(data, ensure_ascii=False).encode("utf-8")))
+        stream = io.TextIOWrapper(
+            io.BytesIO(json.dumps(data, ensure_ascii=False).encode("utf-8"))
+        )
         out, err = io.StringIO(), io.StringIO()
-        with patch.object(sys, "stdin", stream), redirect_stdout(out), redirect_stderr(err):
+        with (
+            patch.object(sys, "stdin", stream),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
             code = main(argv)
         self.assertEqual(expected, code, err.getvalue())
         self.assertNotIn("hidden-test-value", out.getvalue() + err.getvalue())
@@ -85,7 +99,9 @@ class ContractTest(unittest.TestCase):
         self.assertFalse(batch["more"])
         row = batch["messages"][0]
         self.assertEqual(row["uid"], "7")
-        self.assertEqual(base64.b64decode(row["eml_base64"], validate=True), self.mail.raw)
+        self.assertEqual(
+            base64.b64decode(row["eml_base64"], validate=True), self.mail.raw
+        )
         self.assertEqual(row["from"], "robot@example.org")
         self.assertEqual(row["subject"], "Новый отчёт")
         self.assertEqual(row["filter"], "daily")
@@ -135,7 +151,9 @@ class ContractTest(unittest.TestCase):
         self.send_password.assert_not_called()
         self.smtp.assert_not_called()
         client = self.smtp.return_value.__enter__.return_value
-        client.send_message.side_effect = smtplib.SMTPServerDisconnected("hidden-test-value")
+        client.send_message.side_effect = smtplib.SMTPServerDisconnected(
+            "hidden-test-value"
+        )
         self.call(*args, "--confirm", data=DRAFT, expected=5)
         client.send_message.assert_called_once()
         client.send_message.side_effect = None

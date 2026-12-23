@@ -25,8 +25,11 @@ def journal():
 
 
 def remember(db, tokens):
-    require(isinstance(tokens, list) and 1 <= len(tokens) <= 100 and
-            all(isinstance(t, str) and re.fullmatch("[0-9a-f]{64}", t) for t in tokens))
+    require(
+        isinstance(tokens, list)
+        and 1 <= len(tokens) <= 100
+        and all(isinstance(t, str) and re.fullmatch("[0-9a-f]{64}", t) for t in tokens)
+    )
     db.executemany("INSERT OR IGNORE INTO received VALUES (?)", [(t,) for t in tokens])
     return {"acknowledged": len(tokens)}
 
@@ -73,7 +76,9 @@ def fetch(client, uid, section, limit):
         return None
     raw = next(item[1] for item in data if isinstance(item, tuple))
     if len(raw) > limit or (not section and len(raw) != int(size[1])):
-        raise Problem("Письмо или заголовок превышает лимит либо получено не полностью.", 4)
+        raise Problem(
+            "Письмо или заголовок превышает лимит либо получено не полностью.", 4
+        )
     return raw, int(size[1])
 
 
@@ -83,11 +88,23 @@ def scan(client, profile, config, db, preview=False, raw=False):
     validity = client.response("UIDVALIDITY")[1][0].decode("ascii")
     if not validity.isdecimal():
         raise Problem("Сервер не сообщил UIDVALIDITY.", 4)
-    scope = [str(Path.cwd().resolve()).casefold(), profile["imap"]["server"].lower(),
-             profile["imap"]["port"],
-             profile["account"].casefold(), folder, validity]
+    scope = [
+        str(Path.cwd().resolve()).casefold(),
+        profile["imap"]["server"].lower(),
+        profile["imap"]["port"],
+        profile["account"].casefold(),
+        folder,
+        validity,
+    ]
     uids = checked(client.uid("search", None, *search_args(config)))[0].split()
-    output = {"account": profile["account"], "validity": validity, "checked": 0, "messages": [], "errors": [], "more": False}
+    output = {
+        "account": profile["account"],
+        "validity": validity,
+        "checked": 0,
+        "messages": [],
+        "errors": [],
+        "more": False,
+    }
     total = 0
     for uid in uids:
         if not uid.isdigit():
@@ -101,23 +118,41 @@ def scan(client, profile, config, db, preview=False, raw=False):
             break
         output["checked"] += 1
         try:
-            head = fetch(client, uid, "HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID)", 65536)
+            head = fetch(
+                client, uid, "HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID)", 65536
+            )
             if head is None:
                 continue
             headers, size = head
-            msg = BytesParser(policy=policy.default).parsebytes(headers, headersonly=True)
+            msg = BytesParser(policy=policy.default).parsebytes(
+                headers, headersonly=True
+            )
             origin = msg["From"]
-            sender = (origin.addresses[0].addr_spec if origin and len(origin.addresses) == 1
-                      and len(msg.get_all("From")) == 1 and not origin.defects else "")
+            sender = (
+                origin.addresses[0].addr_spec
+                if origin
+                and len(origin.addresses) == 1
+                and len(msg.get_all("From")) == 1
+                and not origin.defects
+                else ""
+            )
             subject = str(msg.get("Subject", ""))
             found = [r["id"] for r in config["filters"] if matches(r, sender, subject)]
             if len(found) > 1:
-                output["errors"].append({"uid": number, "error": "Письмо подходит нескольким фильтрам."})
+                output["errors"].append(
+                    {"uid": number, "error": "Письмо подходит нескольким фильтрам."}
+                )
                 continue
             if not found or config.get("select", found[0]) != found[0]:
                 continue
-            row = {"uid": number, "from": sender, "subject": subject, "date": str(msg.get("Date", "")),
-                   "filter": found[0], "size": size}
+            row = {
+                "uid": number,
+                "from": sender,
+                "subject": subject,
+                "date": str(msg.get("Date", "")),
+                "filter": found[0],
+                "size": size,
+            }
             if not preview:
                 if size > config["max_message_bytes"]:
                     raise Problem("Превышен размер письма.", 4)
@@ -137,21 +172,37 @@ def scan(client, profile, config, db, preview=False, raw=False):
                     body = mail.get_body(preferencelist=("plain", "html"))
                     row["body"] = body.get_content() if body else ""
                     row["content_type"] = body.get_content_type() if body else None
-                    row["attachments"] = [part.get_filename() for part in mail.iter_attachments()]
+                    row["attachments"] = [
+                        part.get_filename() for part in mail.iter_attachments()
+                    ]
             output["messages"].append(row)
         except Problem as exc:
             output["errors"].append({"uid": number, "error": str(exc)})
-        except (ValueError, StopIteration, LookupError, TypeError, RecursionError, AttributeError):
-            output["errors"].append({"uid": number, "error": "Некорректное письмо или ответ IMAP."})
+        except (
+            ValueError,
+            StopIteration,
+            LookupError,
+            TypeError,
+            RecursionError,
+            AttributeError,
+        ):
+            output["errors"].append(
+                {"uid": number, "error": "Некорректное письмо или ответ IMAP."}
+            )
     return output
 
 
 def receive(profile, config, db, **flags):
     endpoint = profile["imap"]
-    with imaplib.IMAP4_SSL(endpoint["server"], endpoint["port"], timeout=30,
-                           ssl_context=tls_context()) as client:
+    with imaplib.IMAP4_SSL(
+        endpoint["server"], endpoint["port"], timeout=30, ssl_context=tls_context()
+    ) as client:
         user = profile["account"]
-        checked(client.login(user, password_from_windows(profile["credential_target"], user)))
+        checked(
+            client.login(
+                user, password_from_windows(profile["credential_target"], user)
+            )
+        )
         if config is None:
             return {"connected": True}
         return scan(client, profile, config, db, **flags)

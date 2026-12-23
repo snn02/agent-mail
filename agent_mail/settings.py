@@ -1,4 +1,5 @@
 """Trusted endpoints and untrusted per-run JSON are deliberately separate."""
+
 import json
 import os
 import re
@@ -42,21 +43,38 @@ def read_json(path):
 
 def address(value):
     # Conservative ASCII subset. No display names, quoted strings, lists or commands.
-    require(isinstance(value, str) and len(value) <= 254 and
-            re.fullmatch(r"[a-zA-Z0-9_%+-]+(?:\.[a-zA-Z0-9_%+-]+)*@[A-Za-z0-9.-]+", value)
-            and len(value.split("@")[0]) <= 64 and hostname(value.split("@")[1]),
-            "Нужен один адрес вида user@example.com.")
+    require(
+        isinstance(value, str)
+        and len(value) <= 254
+        and re.fullmatch(
+            r"[a-zA-Z0-9_%+-]+(?:\.[a-zA-Z0-9_%+-]+)*@[A-Za-z0-9.-]+", value
+        )
+        and len(value.split("@")[0]) <= 64
+        and hostname(value.split("@")[1]),
+        "Нужен один адрес вида user@example.com.",
+    )
     return value
 
 
 def hostname(name):
-    return (isinstance(name, str) and "." in name and len(name) <= 253 and
-            all(re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
-                for label in name.split(".")))
+    return (
+        isinstance(name, str)
+        and "." in name
+        and len(name) <= 253
+        and all(
+            re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+            for label in name.split(".")
+        )
+    )
 
 
 def line(value):
-    return isinstance(value, str) and value.strip() and value.isprintable() and len(value) <= 512
+    return (
+        isinstance(value, str)
+        and value.strip()
+        and value.isprintable()
+        and len(value) <= 512
+    )
 
 
 def home():
@@ -75,22 +93,45 @@ def account(name, protocol):
         require(type(endpoint["port"]) is int and 1 <= endpoint["port"] <= 65535)
         return obj
     except (Problem, KeyError, TypeError):
-        raise Problem("Проверьте профиль и настройки " + protocol.upper() +
-                      " в %LOCALAPPDATA%\\agent-mail\\accounts.") from None
+        raise Problem(
+            "Проверьте профиль и настройки "
+            + protocol.upper()
+            + " в %LOCALAPPDATA%\\agent-mail\\accounts."
+        ) from None
 
 
 def query(obj):
-    require(set(obj) <= {"folder", "since", "before", "limit", "max_message_bytes",
-                         "from", "subject", "filters", "select"})
+    require(
+        set(obj)
+        <= {
+            "folder",
+            "since",
+            "before",
+            "limit",
+            "max_message_bytes",
+            "from",
+            "subject",
+            "filters",
+            "select",
+        }
+    )
     folder = obj.setdefault("folder", "INBOX")
-    require(line(folder) and folder.isascii() and '"' not in folder and "\\" not in folder)
-    for key, default, upper in (("limit", 20, 100), ("max_message_bytes", 30 << 20, 50 << 20)):
+    require(
+        line(folder) and folder.isascii() and '"' not in folder and "\\" not in folder
+    )
+    for key, default, upper in (
+        ("limit", 20, 100),
+        ("max_message_bytes", 30 << 20, 50 << 20),
+    ):
         value = obj.setdefault(key, default)
         require(type(value) is int and 1 <= value <= upper)
     for key in ("since", "before"):
         if key in obj:
             try:
-                require(isinstance(obj[key], str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", obj[key]))
+                require(
+                    isinstance(obj[key], str)
+                    and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", obj[key])
+                )
                 obj[key] = date.fromisoformat(obj[key])
             except ValueError:
                 raise Problem("Дата должна иметь вид YYYY-MM-DD.") from None
@@ -99,18 +140,28 @@ def query(obj):
     if "filters" in obj:
         require("from" not in obj and "subject" not in obj)
     else:
-        obj["filters"] = [dict(id="default", **{k: obj[k] for k in ("from", "subject") if k in obj})]
+        obj["filters"] = [
+            dict(id="default", **{k: obj[k] for k in ("from", "subject") if k in obj})
+        ]
     rules = obj["filters"]
     require(isinstance(rules, list) and 1 <= len(rules) <= 100)
     ids = set()
     for rule in rules:
-        require(isinstance(rule, dict) and set(rule) <= {"id", "from", "subject", "mode"})
-        require(line(rule.get("id")) and rule["id"] not in ids, "Проверьте идентификаторы фильтров.")
+        require(
+            isinstance(rule, dict) and set(rule) <= {"id", "from", "subject", "mode"}
+        )
+        require(
+            line(rule.get("id")) and rule["id"] not in ids,
+            "Проверьте идентификаторы фильтров.",
+        )
         ids.add(rule["id"])
         if "from" in rule:
             address(rule["from"])
         if "subject" in rule:
             require(line(rule["subject"]))
         require(rule.get("mode", "contains") in ("contains", "exact", "starts_with"))
-    require("select" not in obj or (line(obj["select"]) and obj["select"] in ids), "Неизвестный фильтр.")
+    require(
+        "select" not in obj or (line(obj["select"]) and obj["select"] in ids),
+        "Неизвестный фильтр.",
+    )
     return obj
