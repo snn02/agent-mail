@@ -1,7 +1,7 @@
 import base64
 import test_contract
 import unittest
-from datetime import date
+from datetime import date, timedelta
 
 from agent_mail.history import reference, resolve, check_validity
 from agent_mail.settings import Problem, read_policy
@@ -266,3 +266,21 @@ class HistoryCLI(unittest.TestCase):
         self.search(expected=4)
         self.session.uid.side_effect = lambda *args: ("OK", [b"99"])
         self.search(expected=4)
+
+    def test_denied_fetch(self):
+        self.fake(before="9999-12-31")
+        self.assertEqual(self.search()["before"], str(date.today() + timedelta(days=1)))
+        for denied, expected in ((2, 4), (1, 6)):
+
+            def handle(command, *args):
+                if command == "fetch" and int(args[0]) == denied:
+                    return "NO", [b"private"]
+                return self.transport(command, *args)
+
+            self.session.uid.side_effect = handle
+            out = self.search(expected=expected)
+            if out:
+                self.assertEqual(len(out["messages"]), 1)
+                self.assertNotIn("private", str(out))
+        self.fake(max_message_bytes=1)
+        self.assertTrue(self.search(expected=6)["errors"])

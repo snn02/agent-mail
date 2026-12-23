@@ -209,6 +209,10 @@ def candidates(client, low, high, since, before):
     return sorted(map(int, tokens), reverse=True)
 
 
+class Skipped(Problem):
+    """Message exceeds limits or cannot be decoded."""
+
+
 def peek(client, uid, section, limit):
     fields = f"(UID FLAGS RFC822.SIZE BODY.PEEK[{section}]<0.{limit + 1}>)"
     data = checked(client.uid("fetch", str(uid), fields))
@@ -231,7 +235,9 @@ def peek(client, uid, section, limit):
     flags = field(rb"\bFLAGS\s+\(([^)]*)\)").lower().split()
     expect(b"\\deleted" not in flags)
     size = field(rb"\bRFC822\.SIZE\s+([0-9]{1,12})\b")
-    expect(len(raw) <= limit and (section or len(raw) == int(size)))
+    if len(raw) > limit:
+        raise Skipped("Превышен размер.", 4)
+    expect(section or len(raw) == int(size))
     return raw, int(size), b"\\seen" in flags
 
 
@@ -243,11 +249,12 @@ def metadata(client, profile, name, parts):
         "HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO)",
         HEADER_LIMIT,
     )
-    expect(
-        0
+    if (
+        not 0
         < size
         <= min(profile["policy"].get("max_message_bytes", HISTORY_MAX), HISTORY_MAX)
-    )
+    ):
+        raise Skipped("Превышен размер.", 4)
     expect(head.endswith(b"\r\n\r\n") or head == b"\r\n")
     try:
         msg = BytesParser(policy=policy.default).parsebytes(head, headersonly=True)
@@ -279,7 +286,7 @@ def metadata(client, profile, name, parts):
         RecursionError,
         IndexError,
     ):
-        raise Problem("Не удалось разобрать заголовок.", 4) from None
+        raise Skipped("Не удалось разобрать заголовок.", 4) from None
 
 
 def search(profile, name, path):
@@ -294,10 +301,14 @@ def search(profile, name, path):
     limits = profile["policy"]
     obj.setdefault("limit", min(20, limits.get("limit", 100)))
     explicit = "since" in obj
+    if "before" not in obj:
+        obj["before"] = str(
+            min(limits.get("before", date.max), date.today() + timedelta(days=1))
+        )
     config = authorize_read(profile, obj, False)
     folder = config["folder"]
     require(folder in names and config["limit"] <= WINDOW)
-    before = config.get("before", date.today() + timedelta(days=1))
+    before = config["before"]
     since = (
         config["since"]
         if explicit
@@ -342,7 +353,7 @@ def search(profile, name, path):
                 )
                 if matches(rule, row["from"], row["subject"]):
                     out["messages"].append(row)
-            except Problem:
+            except Skipped:
                 out["errors"].append("Не удалось проверить письмо в пределах лимитов.")
         if remaining:
             out["more"] = True
