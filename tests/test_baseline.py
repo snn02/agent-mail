@@ -49,3 +49,14 @@ class BaselineTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 package.previous_release(folder)
             self.assertEqual(download.call_count, 2)
+
+    def test_both_cached_archives_are_pinned(self):
+        with (
+            tempfile.TemporaryDirectory() as name,
+            patch("urllib.request.urlopen", side_effect=AssertionError),
+        ):
+            folder = Path(name)
+            for pin in (package.BASELINE, package.PRE_DRAFTS):
+                (folder / f"agent-mail-{pin[0]}.zip").write_bytes(b"corrupt")
+                with self.assertRaisesRegex(SystemExit, "SHA-256"):
+                    package.pinned_release(folder, pin)
