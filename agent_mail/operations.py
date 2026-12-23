@@ -76,8 +76,12 @@ def _find(db, key, scope, request=None):
 
 
 def lookup(key, scope, request=None):
-    if not (home() / "drafts.sqlite3").exists():
+    try:
+        (home() / "drafts.sqlite3").stat()
+    except FileNotFoundError:
         return None
+    except OSError:
+        raise sqlite3.OperationalError from None
     with connection(False) as db:
         return _find(db, key, scope, request)
 
