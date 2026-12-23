@@ -58,8 +58,12 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(expected, code, err.getvalue())
         self.assertNotIn("hidden-test-value", out.getvalue() + err.getvalue())
         if code:
-            self.assertIn("error", json.loads(err.getvalue()))
+            error = json.loads(err.getvalue())
+            self.assertIsInstance(error, dict)
+            self.assertIsInstance(error["error"], str)
+            self.assertTrue(error["error"].strip())
             if code != 6:
+                self.assertEqual(error["code"], code)
                 self.assertEqual(out.getvalue(), "")
                 return
         else:
@@ -82,14 +86,23 @@ class ContractTest(unittest.TestCase):
         row = batch["messages"][0]
         self.assertEqual(row["uid"], "7")
         self.assertEqual(base64.b64decode(row["eml_base64"], validate=True), self.mail.raw)
-        self.assertNotIn("body", row)
-        self.assertEqual(self.call("read", "--defer-ack")["messages"][0]["receipt"], row["receipt"])
+        self.assertEqual(row["from"], "robot@example.org")
+        self.assertEqual(row["subject"], "Новый отчёт")
+        self.assertEqual(row["filter"], "daily")
+        for field in ("body", "attachments", "content_type"):
+            self.assertNotIn(field, row)
+        repeat = self.call("read", *args, "--raw", "--defer-ack", data=query)
+        self.assertEqual(repeat, batch)
         for _ in range(2):
             ack = self.call("ack", "--input", "-", data={"receipts": [row["receipt"]]})
             self.assertEqual(ack, {"acknowledged": 1})
         self.assertEqual(self.call("read")["messages"], [])
+        again = self.call("read", *args, "--raw", "--defer-ack", data=query)
+        self.assertEqual(again["messages"], [])
         self.mail.validity = b"101"
-        self.assertEqual(self.call("read")["messages"][0]["body"].strip(), "Проверка")
+        normal = self.call("read")["messages"][0]
+        self.assertEqual(normal["body"].strip(), "Проверка")
+        self.assertEqual(normal["content_type"], "text/plain")
         self.assertEqual(self.call("read")["messages"], [])
         os.chdir(self.other)
         self.assertEqual(self.call("read")["messages"][0]["attachments"], ["a.csv"])
