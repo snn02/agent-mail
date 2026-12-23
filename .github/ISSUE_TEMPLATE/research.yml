@@ -1,0 +1,44 @@
+name: Исследование
+description: Проверить предположение перед решением
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Форма публичная. Не прикладывайте секреты, реальные письма или детали уязвимостей.
+        Для уязвимости используйте закрытый канал на вкладке Security.
+        Заявка попадает в бэклог. Владелец отдельно утверждает состав релиза.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Цель
+      description: На какой вопрос нужно ответить и какое решение он меняет?
+    validations:
+      required: true
+  - type: textarea
+    id: detail
+    attributes:
+      label: Метод проверки
+      description: Опишите варианты, эксперимент, проверяемые признаки и ожидаемый результат.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Границы и зависимости
+      description: Что входит в задачу, что исключено, от каких задач и систем зависит результат?
+    validations:
+      required: true
+  - type: textarea
+    id: risks
+    attributes:
+      label: Риски
+      description: Влияние на данные, совместимость CLI, навык и документацию.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Критерии приёмки
+      description: Каким наблюдением или тестом подтвердить результат?
+    validations:
+      required: true
