@@ -1,6 +1,8 @@
 """Server-side reply drafts, separate from SMTP and queue receipts."""
 
 import re
+from . import operations
+from .settings import account
 from .operations import fingerprint
 from email.parser import BytesParser
 from email.message import EmailMessage
@@ -193,3 +195,53 @@ def preview(profile, name, path):
         "confirmation": prepared["confirmation"],
         "saved": False,
     }
+
+
+class WriteError(Problem):
+    def __init__(self, state, message, code):
+        super().__init__(message, code)
+        self.state = state
+
+
+def recorded(key, state):
+    if state == "saved":
+        return {"key": key, "saved": True, "state": "saved"}
+    if state == "refused":
+        raise WriteError("refused", "сервер отклонил запись черновика.", 4)
+    raise WriteError("unknown", "проверьте draft status. Не повторяйте запись.", 5)
+
+
+def create(profile, name, path):
+    data, parts = request(profile, name, path, create=True)
+    key = data["key"]
+    scope = operations.account_scope(profile, name)
+    digest = fingerprint(data)
+    previous = operations.lookup(key, scope, digest)
+    if previous:
+        return recorded(key, previous.state)
+    state = None
+    try:
+        with mailbox(profile) as client:
+            prepared = prepare(client, profile, name, data, parts)
+            require(
+                data["confirmation"] == prepared["confirmation"],
+                "Повторите просмотр и согласование.",
+            )
+            render(profile, data, prepared, "0" * 32)
+            require(account(name, "imap") == profile, "Профиль изменён.")
+            item, won = operations.reserve(key, scope, digest, prepared["validity"])
+            state = item.state
+            if won:
+                raw = render(profile, data, prepared, item.nonce)
+                folder = profile["policy"]["draft_folder"]
+                result, _ = client.append(f'"{folder}"', r"(\Draft)", None, raw)
+                if result in ("OK", "NO"):
+                    outcome = "saved" if result == "OK" else "refused"
+                    operations.finish(key, item, outcome)
+                    state = outcome
+    except (Exception, KeyboardInterrupt):
+        # Before commitment retain normal CLI errors. After commitment never
+        # retry, even if the server response, local result or logout was lost.
+        if state is None:
+            raise
+    return recorded(key, state)
