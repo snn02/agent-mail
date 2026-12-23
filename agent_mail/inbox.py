@@ -10,7 +10,7 @@ from email.parser import BytesParser
 from pathlib import Path
 
 from .credentials import password_from_windows, tls_context
-from .settings import home, Problem, require, credential_for
+from .settings import home, Problem, require, credential_for, modern
 
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
@@ -153,9 +153,9 @@ def scan(client, profile, config, db, preview=False, raw=False):
                 "filter": found[0],
                 "size": size,
             }
+            if (not preview or modern(profile)) and size > config["max_message_bytes"]:
+                raise Problem("Превышен размер письма.", 4)
             if not preview:
-                if size > config["max_message_bytes"]:
-                    raise Problem("Превышен размер письма.", 4)
                 if total + size > 50 << 20:
                     output["more"] = True
                     break

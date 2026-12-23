@@ -285,3 +285,115 @@ class ContractTest(unittest.TestCase):
                 password_from_windows("fake", "agent@example.org")
             self.assertEqual(wrong.exception.code, 3)
             lib.CredFree.assert_called_once()
+
+    def test_denials_precede_imap_credentials_and_state(self):
+        policy = {
+            "allowed_read_folders": ["Team"],
+            "limit": 2,
+            "max_message_bytes": 5000,
+            "since": "2026-01-01",
+            "before": "2026-03-01",
+        }
+        self.use_profile(policy=policy)
+        for obj in (
+            {},
+            {"folder": "team"},
+            {"folder": "Team/sub"},
+            {"folder": "Team", "limit": 3},
+            {"folder": "Team", "max_message_bytes": 5001},
+            {"folder": "Team", "since": "2025-12-31"},
+            {"folder": "Team", "before": "2026-03-02"},
+            {"folder": "Team", "before": "2026-01-01"},
+            {"folder": "Team", "since": "2026-03-01"},
+            {"folder": "Team", "allow_raw_messages": True},
+            {"folder": "Team", "policy": {}},
+        ):
+            for cmd in ("read", "preview"):
+                with self.subTest(cmd=cmd, data=obj):
+                    self.call(cmd, "--config", "-", data=obj, expected=2)
+        self.call(
+            "read",
+            "--config",
+            "-",
+            "--raw",
+            "--defer-ack",
+            data={"folder": "Team"},
+            expected=2,
+        )
+        with patch("agent_mail.cli.read_json") as reader:
+            self.call("read", "--raw", "--config", "external.json", expected=2)
+            reader.assert_not_called()
+        self.imap.assert_not_called()
+        self.password.assert_not_called()
+        self.assertFalse((self.path.parents[1] / "receipts.sqlite3").exists())
+
+    def test_owner_policy_cannot_be_ignored(self):
+        for p in (
+            False,
+            {"allowed_read_folders": []},
+            {"allowed_read_folders": ["INBOX", "Inbox"]},
+            {"allowed_read_folders": ["bad\\folder"]},
+            {"allowed_read_folders": [42]},
+            {"allow_raw_messages": 1},
+            {"allow_raw_message": True},
+            {"since": "2026-02-29"},
+            {"limit": True},
+            {"max_message_bytes": 0},
+            {"since": "2026-01-01", "before": "2026-01-01"},
+        ):
+            self.use_profile(policy=p)
+            self.call("check", expected=2)
+            self.call("send", "--draft", "-", "--confirm", data=DRAFT, expected=2)
+        self.password.assert_not_called()
+        self.send_password.assert_not_called()
+        self.imap.assert_not_called()
+        self.smtp.assert_not_called()
+
+    def test_owner_bounds_and_deferred_mime(self):
+        policy = {
+            "allow_raw_messages": True,
+            "since": "2026-01-01",
+            "before": "2026-03-01",
+            "max_message_bytes": len(self.mail.raw),
+            "limit": 1,
+        }
+        self.use_profile(policy=policy)
+        args = ["read", "--config", "-", "--raw", "--defer-ack"]
+        first = self.call(*args, data={"folder": "iNbOx"})
+        self.assertIn("01-Jan-2026", self.mail.args)
+        self.assertIn("01-Mar-2026", self.mail.args)
+        self.assertEqual(
+            self.call(*args, data={"since": "2026-02-01", "limit": 1}), first
+        )
+        self.assertIn("01-Feb-2026", self.mail.args)
+        receipt = first["messages"][0]["receipt"]
+        for _ in range(2):
+            self.call("ack", "--input", "-", data={"receipts": [receipt]})
+        self.assertEqual(self.call(*args, data={})["messages"], [])
+
+    def test_size_refusal_does_not_consume_message(self):
+        self.use_profile(
+            mode="read-only", policy={"max_message_bytes": len(self.mail.raw) - 1}
+        )
+        for cmd in ("preview", "read"):
+            batch = self.call(cmd, expected=6)
+            self.assertFalse(batch["messages"])
+            self.assertEqual(batch["errors"][0]["uid"], "7")
+        self.assertEqual(self.mail.body_calls, 0)
+        self.use_profile(mode="read-only")
+        row = self.call("read")["messages"][0]
+        self.assertNotIn("eml_base64", row)
+        self.assertEqual(row["attachments"], ["a.csv"])
+
+    def test_owner_count_limit(self):
+        self.use_profile(mode="full", policy={"limit": 1})
+
+        def two(cmd, *args):
+            if cmd == "search":
+                return "OK", [b"7 8"]
+            return self.mail.uid(cmd, *args)
+
+        self.session.uid.side_effect = two
+        batch = self.call("read")
+        self.assertTrue(batch["more"])
+        self.assertEqual([x["uid"] for x in batch["messages"]], ["7"])
