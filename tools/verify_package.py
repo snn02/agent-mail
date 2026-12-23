@@ -1,11 +1,15 @@
 """Verify the ZIP byte for byte, then run isolated offline upgrade tests."""
 
+import argparse
 import ast
+import hashlib
+import re
+import shutil
+import urllib.request
 import json
 import os
 import sqlite3
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from zipfile import ZipFile
@@ -14,6 +18,41 @@ from zipfile import ZipFile
 def require(condition, reason):
     if not condition:
         raise SystemExit(reason)
+
+
+BASELINE = (
+    "v1.2.0",
+    "agent-mail-windows-x64.zip",
+    "68a61530070891ceb539a9d2402575b70383fce5ffc6daf690747b6d54dcbd78",
+)
+
+
+def previous_release(directory, stable=None):
+    tag, filename, digest = BASELINE
+    require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag), "Invalid baseline version")
+    require(stable is None or tag == stable, "Outdated upgrade baseline")
+    path = directory / f"agent-mail-{tag}.zip"
+
+    def verify_hash(candidate):
+        require(
+            hashlib.sha256(candidate.read_bytes()).hexdigest() == digest,
+            "Unexpected baseline SHA-256",
+        )
+
+    if path.exists():
+        verify_hash(path)
+    else:
+        url = f"https://github.com/snn02/agent-mail/releases/download/{tag}/{filename}"
+        with tempfile.TemporaryDirectory(dir=directory) as tmp:
+            download = Path(tmp) / "download.zip"
+            with (
+                urllib.request.urlopen(url, timeout=90) as response,
+                download.open("wb") as out,
+            ):
+                shutil.copyfileobj(response, out)
+            verify_hash(download)
+            download.rename(path)
+    return path, tag[1:]
 
 
 def verify(package, runtime):
@@ -56,7 +95,7 @@ def verify(package, runtime):
     print(f"ZIP verified: {len(expected)} files")
 
 
-def exercise(base, package, previous):
+def exercise(base, package, previous, old_version, pwsh):
     version = ast.literal_eval(
         Path("agent_mail/__init__.py").read_text().split("=", 1)[1].strip()
     )
@@ -128,12 +167,44 @@ def exercise(base, package, previous):
     require(not db.exists(), "Preview modified state")
     active.rename(home / "clean")
     install(previous)
-    confirm(check("1.1.0"))
+    confirm(check(old_version))
+    skill = base / ".agents/skills/agent-mail"
+    source = active / "skills/agent-mail"
+    expected_skill = {
+        name: (source / name).read_bytes()
+        for name in ("SKILL.md", "agents/openai.yaml")
+    }
+    subprocess.run(
+        [
+            pwsh,
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            str(active / "install-skill.ps1"),
+            "-UserRoot",
+            str(base),
+        ],
+        cwd=base,
+        env=env,
+        capture_output=True,
+        timeout=30,
+        check=True,
+    )
+
+    def verify_skill():
+        for name, data in expected_skill.items():
+            require(
+                (skill / name).read_bytes() == data,
+                "Previously installed skill changed",
+            )
+
+    verify_skill()
     saved = db.read_bytes()
     active.rename(backup)
     install(package)
-    for expected in (version, "1.1.0"):
+    for expected in (version, old_version):
         folder = check(expected)
+        verify_skill()
         require(db.read_bytes() == saved, "State changed during upgrade")
         confirm(folder)
         require(db.read_bytes() == saved, "Duplicate receipt changed journal")
@@ -145,12 +216,18 @@ def exercise(base, package, previous):
             active.rename(home / "candidate")
             backup.rename(active)
     print(
-        f"Clean install, preview, update 1.1.0 -> {version}, rollback and state passed"
+        f"Clean install, preview, update {old_version} -> {version}, rollback, previous skill and state passed"
     )
 
 
 if __name__ == "__main__":
-    package, runtime, previous = sys.argv[1:]
-    verify(package, runtime)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("package")
+    parser.add_argument("runtime")
+    parser.add_argument("--stable")
+    parser.add_argument("--pwsh", required=True)
+    args = parser.parse_args()
+    verify(args.package, args.runtime)
+    previous, old_version = previous_release(Path("build"), args.stable)
     with tempfile.TemporaryDirectory(prefix="Проверка почты ") as temp:
-        exercise(Path(temp), package, previous)
+        exercise(Path(temp), args.package, previous, old_version, args.pwsh)
