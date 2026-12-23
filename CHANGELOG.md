@@ -1,6 +1,8 @@
 # Изменения
 
-## В подготовке — 1.4.0
+## [1.4.0](https://github.com/snn02/agent-mail/releases/tag/v1.4.0) — 23 декабря 2026 года
+
+[Проверка поставки и ретроспектива](docs/releases/v1.4.0.md)
 
 - [#30](https://github.com/snn02/agent-mail/issues/30), [#40](https://github.com/snn02/agent-mail/issues/40), [#41](https://github.com/snn02/agent-mail/issues/41) — отдельное право на историю, doctor --history и проверка разрешённых папок.
 - [#42](https://github.com/snn02/agent-mail/issues/42), [#43](https://github.com/snn02/agent-mail/issues/43), [#44](https://github.com/snn02/agent-mail/issues/44) — ограниченный поиск прочитанных и непрочитанных писем, получение текста и доступного фрагмента цепочки. История не меняет очередь и серверные флаги.
