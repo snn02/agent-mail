@@ -131,21 +131,24 @@ def verify_docs(readme, members, tracked, script):
         for line in block.splitlines():
             if line.strip().startswith("#"):
                 continue
-            require(
-                not re.search(
-                    r"(?i)(?:^|[\s;&|])(?:\.\\)?agent-mail(?:\.cmd)?(?:\s|$)", line
-                ),
-                "Untrusted command path",
-            )
-            if re.match(r"^\s*\$mail\s*=", line, re.I):
+            if re.match(r"^\s*\$(?:dir|mail)\s*=", line, re.I):
                 require(
                     line
                     in (
+                        r'$dir = "$env:LOCALAPPDATA\agent-mail"',
                         r'$mail = "$dir\bin\agent-mail.cmd"',
                         r"$mail = Join-Path $env:LOCALAPPDATA 'agent-mail\bin\agent-mail.cmd'",
                     ),
                     "Unexpected client path",
                 )
+                continue
+            require(
+                not re.search(
+                    r"""(?i)(?:^|[\s;&|'"\\/])agent-mail(?:\.cmd|\.exe)?(?=[\s;&|'"]|$)""",
+                    line,
+                ),
+                "Untrusted command path",
+            )
 
 
 def check_examples(package, pwsh):
@@ -161,20 +164,31 @@ def check_examples(package, pwsh):
             script.read_text(encoding="utf-8"),
         )
     with tempfile.TemporaryDirectory(prefix="Примеры почты ") as tmp:
-        base = Path(tmp)
+        base = Path(tmp).resolve()
         local = base / "agent-mail-windows-x64.zip"
         shutil.copyfile(package, local)
         digest = hashlib.sha256(local.read_bytes()).hexdigest()
         (base / "SHA256SUMS.txt").write_text(
             f"{digest}  {local.name}\n", encoding="ascii"
         )
-        subprocess.run(
+        result = subprocess.run(
             [pwsh, "-NoProfile", "-NonInteractive", "-File", str(script)],
-            env=dict(os.environ, LOCALAPPDATA=tmp),
+            env=dict(os.environ, LOCALAPPDATA=str(base)),
             cwd=base,
             capture_output=True,
             timeout=60,
-            check=True,
+        )
+        stages = {
+            10: "isolation",
+            11: "installation",
+            12: "version/profile",
+            13: "doctor",
+            14: "preview",
+            15: "state",
+        }
+        require(
+            result.returncode == 0,
+            "Offline example failure: " + stages.get(result.returncode, "PowerShell"),
         )
     print("ZIP links and offline PowerShell installation, doctor, preview passed")
 

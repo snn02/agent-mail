@@ -84,6 +84,10 @@ class BaselineTests(unittest.TestCase):
             text.replace("skills/agent-mail/SKILL.md", "missing.md"),
             text.replace("blob/main/docs/history.md", "blob/main/missing.md"),
             text.replace("& $mail check", "agent-mail check"),
+            text.replace("& $mail folders", r'& ".\agent-mail.cmd" folders'),
+            text.replace("& $mail folders", '& "agent-mail.cmd" folders'),
+            text.replace("& $mail folders", "./agent-mail.cmd folders"),
+            text.replace("& $mail folders", "& '$PWD/agent-mail.exe' folders"),
             text.replace("& $mail --version", "& $mail --broken"),
             text.replace("& $mail folders", r".\agent-mail.cmd folders"),
         ):
