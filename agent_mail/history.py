@@ -1,6 +1,7 @@
 """Bounded read-only history. References are locators, never authorizations."""
 
 import base64
+from collections import Counter
 import imaplib
 from contextlib import contextmanager
 import unicodedata
@@ -435,3 +436,94 @@ def get(profile, name, value):
     with mailbox(profile) as client:
         row, _ = selected(client, profile, name, parts)
     return {"message": row}
+
+
+THREAD_WINDOW = 8
+THREAD_BYTES = 4 << 20
+ID_PATTERN = re.compile(r"<[A-Za-z0-9._+%-]{1,128}@[A-Za-z0-9.-]{1,128}>")
+
+
+def links(head):
+    # Parse a bounded conservative subset. Never put header values in IMAP.
+    def ids(field):
+        values = [v for k, v in head.raw_items() if k.lower() == field]
+        if len(values) != 1:
+            return []
+        words = values[0].split()
+        if len(words) > 50 or not all(ID_PATTERN.fullmatch(w) for w in words):
+            return []
+        return words
+
+    own = ids("message-id")
+    parents = ids("in-reply-to") + ids("references")
+    return (own[0] if len(own) == 1 else None), parents
+
+
+def connected(nodes):
+    # Only unique visible Message-IDs can join two nodes.
+    counts = Counter(key for _, key, _ in nodes)
+    visible = {
+        key: i for i, (_, key, _) in enumerate(nodes) if key and counts[key] == 1
+    }
+    edges = [set() for _ in nodes]
+    for i, (_, key, parents) in enumerate(nodes):
+        if key in visible:
+            for parent in parents:
+                if parent in visible:
+                    j = visible[parent]
+                    edges[i].add(j)
+                    edges[j].add(i)
+    queue = [0]
+    seen = {0}
+    for i in queue:
+        for j in sorted(edges[i] - seen):
+            seen.add(j)
+            queue.append(j)
+    return queue[1:]
+
+
+def thread(profile, name, value):
+    names = authorized_folders(profile)
+    root = resolve(profile, name, value)
+    folder, validity, uid, since, before = root
+    out = {"messages": [], "errors": [], "bounded": True, "truncated": False}
+    limit = min(10, profile["policy"].get("limit", 10))
+    with session(profile, out) as client:
+        first, head = selected(client, profile, name, root)
+        out["messages"].append(first)
+        nodes = [(root, *links(head))]
+        total = first["size"]
+        for current in names:
+            version = examine(client, current)
+            if current == folder:
+                check_validity(version, validity)
+            last = number(client, "UIDNEXT") - 1
+            high = min(last, uid + THREAD_WINDOW // 2) if current == folder else last
+            low = max(1, high - THREAD_WINDOW + 1)
+            for other in candidates(client, low, high, since, before):
+                parts = (current, version, other, since, before)
+                if parts == root:
+                    continue
+                try:
+                    _, header = metadata(client, profile, name, parts)
+                except Skipped:
+                    # No indication of unrelated messages outside policy.
+                    continue
+                nodes.append((parts, *links(header)))
+        for index in connected(nodes):
+            if len(out["messages"]) >= limit:
+                out["truncated"] = True
+                break
+            parts, key, parents = nodes[index]
+            current, version, other, _, _ = parts
+            check_validity(examine(client, current), version)
+            expect(candidates(client, other, other, since, before) == [other])
+            row, header = metadata(client, profile, name, parts)
+            expect(links(header) == (key, parents))
+            if total + row["size"] > THREAD_BYTES:
+                out["truncated"] = True
+                break
+            read_text(client, other, row)
+            total += row["size"]
+            out["messages"].append(row)
+    return out

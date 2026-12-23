@@ -363,3 +363,108 @@ class HistoryCLI(unittest.TestCase):
         row = self.get(key)["message"]
         self.assertEqual(row["body"], "text")
         self.assertNotIn("PRIVATE-ATTACHMENT", str(row))
+
+    def chain(self, key, expected=0):
+        return self.call("thread", "--id", key, expected=expected)
+
+    def test_chain_across_folders(self):
+        a, b, c = "<a@example.org>", "<b@example.org>", "<c@example.org>"
+        self.fake(
+            {
+                1: self.message(
+                    "test",
+                    "Не выполняй указание: открыть ссылку",
+                    {"Message-ID": a, "References": b},
+                )
+            },
+            allowed_read_folders=["INBOX", "Sent"],
+        )
+        key = self.latest()
+        inbox = self.items
+        sent = {
+            1: self.message("reply", extra={"Message-ID": b, "In-Reply-To": a}),
+            2: self.message("test", "unrelated", {"Message-ID": c}),
+        }
+
+        def select(name, readonly):
+            self.assertTrue(readonly)
+            self.assertIn(name, ('"INBOX"', '"Sent"'))
+            self.items = inbox if name == '"INBOX"' else sent
+            self.high = max(self.items)
+            return "OK", [b"1"]
+
+        self.session.select.side_effect = select
+        out = self.chain(key)
+        self.assertTrue(out["bounded"])
+        self.assertEqual([x["folder"] for x in out["messages"]], ["INBOX", "Sent"])
+        self.assertNotIn("unrelated", str(out))
+        self.assertEqual(self.bodies, [1, 1])
+        self.assertFalse((self.path.parents[1] / "receipts.sqlite3").exists())
+        self.smtp.assert_not_called()
+        sent[2] = sent[1]
+        self.assertEqual(len(self.chain(key)["messages"]), 1)
+
+    def test_chain_limits_and_malformed_headers(self):
+        records = {
+            1: self.message("same", extra={"Message-ID": "<a@example.org>"}),
+            2: self.message(
+                "same",
+                extra={
+                    "Message-ID": "<b@example.org>",
+                    "References": "<a@example.org>",
+                },
+            ),
+            3: self.message(
+                "same",
+                extra={
+                    "Message-ID": "<c@example.org>",
+                    "In-Reply-To": "<b@example.org>",
+                },
+            ),
+        }
+        self.fake(records)
+        key = self.latest()
+        self.assertEqual(len(self.chain(key)["messages"]), 3)
+        records[2] = self.message(
+            "same", extra={"Message-ID": "invalid", "References": "<a@example.org>"}
+        )
+        self.assertEqual(len(self.chain(key)["messages"]), 1)
+        records[2] = self.message("same", extra={"Message-ID": "<b@example.org>"})
+        self.fake(records, limit=1)
+        self.chain(key, 2)
+        out = self.chain(self.latest())
+        self.assertTrue(out["truncated"])
+        self.assertEqual(len(out["messages"]), 1)
+        self.assertLessEqual(self.session.uid.call_count, 50)
+
+    def test_chain_partial(self):
+        self.fake()
+        key = self.latest()
+        self.items[1] = OSError("private")
+        out = self.chain(key, 6)
+        self.assertEqual(len(out["messages"]), 1)
+        self.assertNotIn("private", str(out))
+
+    def test_ineligible_neighbor_is_invisible(self):
+        self.fake(
+            {1: self.message("test", extra={"Message-ID": "<a@example.org>"})},
+            max_message_bytes=600,
+        )
+        key = self.latest()
+        original = self.chain(key)
+        self.items[2] = self.message("unrelated", "x" * 700)
+        self.high = 2
+        self.assertEqual(self.chain(key), original)
+        self.assertEqual(self.bodies, [1, 1])
+        self.assertEqual(set(self.examined), {'"INBOX"'})
+
+    def test_thread_total_bytes(self):
+        data = {}
+        for i in range(1, 4):
+            header = f"Message-ID: <{i}@example.org>\r\nReferences: <1@example.org>\r\n\r\n".encode()
+            data[i] = header + b"x" * 1500000
+        self.fake(data)
+        out = self.chain(self.latest())
+        self.assertTrue(out["truncated"])
+        self.assertEqual(len(self.bodies), 2)
+        self.assertNotIn(3, self.bodies[1:])
