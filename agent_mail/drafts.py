@@ -8,6 +8,7 @@ from email.parser import BytesParser
 from email.message import EmailMessage
 from email.policy import SMTP
 from email.utils import formatdate
+from .history import peek, MAX_UID
 from .history import selected, ID_PATTERN, authorized_folders, resolve, examine, expect
 from .inbox import mailbox, MONTHS, checked
 from .settings import read_json, address, line, Problem, can_draft, require
@@ -245,3 +246,60 @@ def create(profile, name, path):
         if state is None:
             raise
     return recorded(key, state)
+
+
+def observe(client, profile, item):
+    if destination(client, profile) != item.validity:
+        return False
+    expected = message_id(profile, item.nonce)
+    policy = profile["policy"]
+    args = ["UNDELETED", "DRAFT"]
+    for field in ("since", "before"):
+        if field in policy:
+            args.extend((field.upper(), imap_day(policy[field])))
+    hits = checked(
+        client.uid("search", None, *args, "HEADER", "Message-ID", f'"{expected}"')
+    )
+    if (
+        len(hits) != 1
+        or not isinstance(hits[0], bytes)
+        or not re.fullmatch(rb"[1-9]\d{0,9}", hits[0])
+    ):
+        return False
+    uid = int(hits[0])
+    if uid > MAX_UID:
+        return False
+    maximum = min(policy.get("max_message_bytes", 128 * 1024), 128 * 1024)
+    result = peek(
+        client, uid, "HEADER.FIELDS (MESSAGE-ID)", min(maximum, 1024), draft=True
+    )
+    if result is None:
+        return False
+    raw, size, _ = result
+    if not len(raw) <= size <= maximum:
+        return False
+    # IMAP HEADER is a substring search. Confirm exactly one field, without
+    # downloading the subject, recipients, text or any other message.
+    return bool(
+        re.fullmatch(
+            rb"(?i:message-id):[ \t]*"
+            + re.escape(expected.encode())
+            + rb"[ \t]*\r\n\r\n",
+            raw,
+        )
+    )
+
+
+def status(profile, name, path, check):
+    require(can_draft(profile), "Проверка черновика запрещена профилем.")
+    data = read_json(path)
+    require(set(data) == {"key"})
+    validate_key(data)
+    item = operations.lookup(data["key"], operations.account_scope(profile, name))
+    result = {"state": item.state if item else "not_found"}
+    if check and item:
+        with mailbox(profile) as client:
+            result["observation"] = (
+                "match" if observe(client, profile, item) else "unverified"
+            )
+    return result

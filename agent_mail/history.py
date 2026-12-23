@@ -185,7 +185,7 @@ class Skipped(Problem):
     """Message exceeds limits or cannot be decoded."""
 
 
-def peek(client, uid, section, limit):
+def peek(client, uid, section, limit, *, draft=False):
     fields = f"(UID FLAGS RFC822.SIZE BODY.PEEK[{section}]<0.{limit + 1}>)"
     data = checked(client.uid("fetch", str(uid), fields))
     expect(
@@ -205,6 +205,8 @@ def peek(client, uid, section, limit):
 
     expect(field(rb"\bUID\s+([0-9]+)\b") == str(uid).encode())
     flags = field(rb"\bFLAGS\s+\(([^)]*)\)").lower().split()
+    if draft and (b"\\draft" not in flags or b"\\deleted" in flags):
+        return None
     expect(b"\\deleted" not in flags)
     size = field(rb"\bRFC822\.SIZE\s+([0-9]{1,12})\b")
     if len(raw) > limit:

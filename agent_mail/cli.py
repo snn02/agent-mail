@@ -62,8 +62,8 @@ def parse(argv):
         if name == "draft":
             p.add_argument(
                 "action",
-                choices=("preview", "create"),
-                help="preview без записи, create с confirmation и --confirm",
+                choices=("preview", "create", "status"),
+                help="preview без записи, create с confirmation и --confirm, status только с key",
             )
             p.add_argument(
                 "--input",
@@ -74,6 +74,11 @@ def parse(argv):
                 "--confirm",
                 action="store_true",
                 help="только для create, сохранить согласованный ответ в черновиках",
+            )
+            p.add_argument(
+                "--check",
+                action="store_true",
+                help="только для status, сверить собственный Message-ID на сервере",
             )
         if name == "doctor":
             p.add_argument(
@@ -159,9 +164,13 @@ def run(args):
             args.confirm == (args.action == "create"),
             "Для записи нужны create и --confirm.",
         )
+        require(not args.check or args.action == "status")
         operation = drafts.create if args.confirm else drafts.preview
         try:
-            emit(operation(profile, args.account, args.input))
+            if args.action == "status":
+                emit(drafts.status(profile, args.account, args.input, args.check))
+            else:
+                emit(operation(profile, args.account, args.input))
         except sqlite3.Error:
             raise Problem(
                 "Журнал черновиков недоступен. Проверьте состояние.", 1
