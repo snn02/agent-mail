@@ -111,11 +111,14 @@ def account(name, protocol=None):
                 "account",
                 "credential_target",
                 "credential_targets",
+                "policy",
                 "mode",
                 "imap",
                 "smtp",
             }
         )
+        if modern(obj):
+            obj["policy"] = read_policy(obj.get("policy", {}))
         address(obj["account"])
         require(effective_mode(obj) in ("read-only", "full"))
         endpoints = {"imap", "smtp"}.intersection(obj)
@@ -147,6 +150,90 @@ def account(name, protocol=None):
     return obj
 
 
+def folder_name(name):
+    require(line(name) and name.isascii() and '"' not in name and "\\" not in name)
+    return "INBOX" if name.upper() == "INBOX" else name
+
+
+def validate_bounds(obj):
+    for key, upper in (("limit", 100), ("max_message_bytes", 50 << 20)):
+        if key in obj:
+            require(type(obj[key]) is int and 1 <= obj[key] <= upper)
+    for key in ("since", "before"):
+        if key in obj:
+            value = obj[key]
+            require(
+                isinstance(value, str)
+                and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value)
+            )
+            try:
+                obj[key] = date.fromisoformat(value)
+            except ValueError:
+                raise Problem("Дата должна иметь вид YYYY-MM-DD.") from None
+    if "since" in obj and "before" in obj:
+        require(obj["since"] < obj["before"], "since должна предшествовать before.")
+
+
+def read_policy(obj):
+    require(
+        isinstance(obj, dict)
+        and set(obj)
+        <= {
+            "allowed_read_folders",
+            "allow_raw_messages",
+            "limit",
+            "max_message_bytes",
+            "since",
+            "before",
+        }
+    )
+    folders = obj.setdefault("allowed_read_folders", ["INBOX"])
+    require(isinstance(folders, list) and folders)
+    names = [folder_name(name) for name in folders]
+    require(len(names) == len(set(names)))
+    obj["allowed_read_folders"] = names
+    require(type(obj.setdefault("allow_raw_messages", False)) is bool)
+    validate_bounds(obj)
+    return obj
+
+
+def can_raw(profile):
+    return "imap" in profile and (
+        not modern(profile) or profile["policy"]["allow_raw_messages"]
+    )
+
+
+def authorize_read(profile, obj, raw):
+    require(not raw or can_raw(profile), "Выдача MIME запрещена профилем.")
+    if not modern(profile):
+        return query(obj)
+    limits = profile["policy"]
+    folder = folder_name(obj.get("folder", "INBOX"))
+    require(folder in limits["allowed_read_folders"], "Папка запрещена профилем.")
+    obj["folder"] = folder
+    for key, default in (("limit", 20), ("max_message_bytes", 30 << 20)):
+        if key in limits:
+            obj.setdefault(key, min(default, limits[key]))
+    config = query(obj)
+    for key in ("limit", "max_message_bytes"):
+        require(
+            key not in limits or config[key] <= limits[key], "Превышен лимит профиля."
+        )
+    if "since" in limits:
+        require(
+            config.setdefault("since", limits["since"]) >= limits["since"],
+            "Начало периода запрещено профилем.",
+        )
+    if "before" in limits:
+        require(
+            config.setdefault("before", limits["before"]) <= limits["before"],
+            "Конец периода запрещён профилем.",
+        )
+    if "since" in config and "before" in config:
+        require(config["since"] < config["before"], "Период вне разрешённых границ.")
+    return config
+
+
 def query(obj):
     require(
         set(obj)
@@ -162,28 +249,10 @@ def query(obj):
             "select",
         }
     )
-    folder = obj.setdefault("folder", "INBOX")
-    require(
-        line(folder) and folder.isascii() and '"' not in folder and "\\" not in folder
-    )
-    for key, default, upper in (
-        ("limit", 20, 100),
-        ("max_message_bytes", 30 << 20, 50 << 20),
-    ):
-        value = obj.setdefault(key, default)
-        require(type(value) is int and 1 <= value <= upper)
-    for key in ("since", "before"):
-        if key in obj:
-            try:
-                require(
-                    isinstance(obj[key], str)
-                    and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", obj[key])
-                )
-                obj[key] = date.fromisoformat(obj[key])
-            except ValueError:
-                raise Problem("Дата должна иметь вид YYYY-MM-DD.") from None
-    if "since" in obj and "before" in obj:
-        require(obj["since"] < obj["before"], "since должна предшествовать before.")
+    folder_name(obj.setdefault("folder", "INBOX"))
+    obj.setdefault("limit", 20)
+    obj.setdefault("max_message_bytes", 30 << 20)
+    validate_bounds(obj)
     if "filters" in obj:
         require("from" not in obj and "subject" not in obj)
     else:

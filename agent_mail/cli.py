@@ -8,7 +8,15 @@ import sys
 from . import VERSION
 from .delivery import send
 from .inbox import journal, receive, remember
-from .settings import account, query, read_json, require, Problem, modern, can_send
+from .settings import (
+    account,
+    authorize_read,
+    read_json,
+    require,
+    Problem,
+    can_raw,
+    can_send,
+)
 
 
 class Parser(argparse.ArgumentParser):
@@ -46,7 +54,9 @@ def parse(argv):
             p.add_argument("--config", help="файл JSON с фильтрами или - для stdin")
         if name == "read":
             p.add_argument(
-                "--raw", action="store_true", help="выдать исходник MIME в base64"
+                "--raw",
+                action="store_true",
+                help="выдать полный MIME в base64, если разрешено профилем",
             )
             p.add_argument(
                 "--defer-ack",
@@ -98,13 +108,12 @@ def run(args):
     elif cmd == "check":
         emit(receive(profile, None, None))
     else:
-        config = query(read_json(args.config) if args.config else {})
-        if modern(profile):
-            require(
-                config["folder"].upper() == "INBOX" and not getattr(args, "raw", False),
-                "Запрос запрещён профилем.",
-            )
-            config["folder"] = "INBOX"
+        raw = getattr(args, "raw", False)
+        if raw:
+            require(can_raw(profile), "Выдача MIME запрещена профилем.")
+        config = authorize_read(
+            profile, read_json(args.config) if args.config else {}, raw
+        )
         with journal() as db:
             result = receive(
                 profile,
