@@ -192,18 +192,28 @@ def scan(client, profile, config, db, preview=False, raw=False):
     return output
 
 
+def open_imap(profile):
+    endpoint = profile["imap"]
+    return imaplib.IMAP4_SSL(
+        endpoint["server"], endpoint["port"], timeout=30, ssl_context=tls_context()
+    )
+
+
+def authenticate(client, profile, *, credential_error=None):
+    user = profile["account"]
+    try:
+        secret = password_from_windows(credential_for(profile, "imap"), user)
+    except (Problem, OSError, UnicodeError):
+        if credential_error is not None:
+            raise credential_error from None
+        raise
+    checked(client.login(user, secret))
+
+
 @contextmanager
 def mailbox(profile):
-    endpoint = profile["imap"]
-    with imaplib.IMAP4_SSL(
-        endpoint["server"], endpoint["port"], timeout=30, ssl_context=tls_context()
-    ) as client:
-        user = profile["account"]
-        checked(
-            client.login(
-                user, password_from_windows(credential_for(profile, "imap"), user)
-            )
-        )
+    with open_imap(profile) as client:
+        authenticate(client, profile)
         yield client
 
 

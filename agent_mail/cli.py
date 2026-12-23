@@ -80,6 +80,12 @@ def parse(argv):
                 action="store_true",
                 help="только для status, сверить собственный Message-ID на сервере",
             )
+        if name == "check":
+            p.add_argument(
+                "--drafts",
+                action="store_true",
+                help="проверить одну папку по IMAP без чтения писем и пробной записи. Пример: agent-mail check --account work --drafts",
+            )
         if name == "doctor":
             p.add_argument(
                 "--drafts",
@@ -151,6 +157,9 @@ def run(args):
             result = remember(db, data["receipts"])
         emit(result)
         return 0
+    if cmd == "check" and args.drafts:
+        emit(drafts.check(args.account))
+        return 0
     profile = account(args.account, None if cmd in ("send", "doctor") else "imap")
     if cmd == "doctor":
         result = capabilities(profile)
@@ -221,6 +230,9 @@ def run(args):
 def main(argv=None):
     try:
         return run(parse(sys.argv[1:] if argv is None else argv))
+    except drafts.CheckError as exc:
+        emit({"error": str(exc), "code": exc.code, "reason": exc.reason}, True)
+        return exc.code
     except drafts.WriteError as exc:
         emit({"error": str(exc), "code": exc.code, "state": exc.state}, True)
         return exc.code

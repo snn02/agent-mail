@@ -142,8 +142,12 @@ def number(client, key):
     return int(data[0])
 
 
+def select_readonly(client, folder):
+    return client.select(f'"{folder}"', readonly=True)
+
+
 def examine(client, folder):
-    checked(client.select(f'"{folder}"', readonly=True))
+    checked(select_readonly(client, folder))
     return number(client, "UIDVALIDITY")
 
 

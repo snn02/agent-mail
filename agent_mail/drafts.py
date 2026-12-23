@@ -1,6 +1,7 @@
 """Server-side reply drafts, separate from SMTP and queue receipts."""
 
 import re
+import imaplib
 from . import operations
 from .settings import account
 from .operations import fingerprint
@@ -10,6 +11,8 @@ from email.policy import SMTP
 from email.utils import formatdate
 from .history import peek, MAX_UID
 from .history import selected, ID_PATTERN, authorized_folders, resolve, examine, expect
+from .history import number, select_readonly
+from .inbox import open_imap, authenticate
 from .inbox import mailbox, MONTHS, checked
 from .settings import read_json, address, line, Problem, can_draft, require
 
@@ -17,7 +20,15 @@ from .settings import read_json, address, line, Problem, can_draft, require
 def destination(client, profile):
     require(can_draft(profile), "Запись черновика запрещена профилем.")
     name = profile["policy"]["draft_folder"]
-    data = checked(client.list('""', f'"{name}"'))
+    verify_role(name, checked(list_target(client, name)))
+    return examine(client, name)
+
+
+def list_target(client, name):
+    return client.list('""', f'"{name}"')
+
+
+def verify_role(name, data):
     expect(len(data) == 1 and isinstance(data[0], bytes) and len(data[0]) <= 2048)
     # Exact IMAP4rev1 LIST only. Reject literals, extensions and ambiguous roles.
     match = re.fullmatch(
@@ -39,7 +50,6 @@ def destination(client, profile):
             b"\\subscribed",
         }
     )
-    return examine(client, name)
 
 
 MAX_TEXT = 64 * 1024
@@ -303,3 +313,91 @@ def status(profile, name, path, check):
                 "match" if observe(client, profile, item) else "unverified"
             )
     return result
+
+
+CHECK_ERRORS = {
+    "profile": (2, "Проверьте профиль и настройки IMAP."),
+    "forbidden": (2, "Профиль не разрешает работу с серверными черновиками."),
+    "credential": (3, "Проверьте запись Windows для IMAP."),
+    "connection": (4, "Проверьте соединение и TLS."),
+    "login": (4, "Не удалось войти по IMAP. Проверьте параметры входа."),
+    "unverified": (4, "Сервер не подтвердил назначение папки черновиков."),
+    "unavailable": (4, "Сервер не разрешил проверить или открыть папку."),
+    "uidvalidity": (4, "Не удалось подтвердить UIDVALIDITY."),
+    "protocol": (4, "Не удалось проверить ответ IMAP."),
+    "interrupted": (130, "Проверка прервана."),
+    "internal": (1, "Ошибка диагностики. Проверьте версию клиента."),
+}
+
+
+class CheckError(Problem):
+    def __init__(self, reason):
+        code, message = CHECK_ERRORS[reason]
+        super().__init__(message, code)
+        self.reason = reason
+
+
+def check_folder(client, name):
+    status, data = list_target(client, name)
+    if status == "NO" or (status == "OK" and data in ([], [None])):
+        raise CheckError("unavailable")
+    if status != "OK" or not isinstance(data, list):
+        raise CheckError("protocol")
+    try:
+        verify_role(name, data)
+    except Problem:
+        raise CheckError("unverified") from None
+    status, count = select_readonly(client, name)
+    if status == "NO":
+        raise CheckError("unavailable")
+    if (
+        status != "OK"
+        or not isinstance(count, list)
+        or len(count) != 1
+        or not isinstance(count[0], bytes)
+        or not re.fullmatch(rb"0|[1-9][0-9]{0,9}", count[0])
+        or int(count[0]) > MAX_UID
+    ):
+        raise CheckError("protocol")
+    try:
+        number(client, "UIDVALIDITY")
+    except Problem:
+        raise CheckError("uidvalidity") from None
+
+
+def check(name):
+    """Probe the exact destination. Never inspect a message or attempt a write."""
+    try:
+        profile = account(name, "imap")
+        if not can_draft(profile):
+            raise CheckError("forbidden")
+        with open_imap(profile) as client:
+            try:
+                authenticate(client, profile, credential_error=CheckError("credential"))
+            except imaplib.IMAP4.abort:
+                raise
+            except imaplib.IMAP4.error:
+                raise CheckError("login") from None
+            except CheckError:
+                raise
+            except Problem:
+                raise CheckError("login") from None
+            check_folder(client, profile["policy"]["draft_folder"])
+        return {
+            "connected": True,
+            "draft_folder_verified": True,
+            "append_checked": False,
+        }
+    except CheckError:
+        raise
+    except Problem:
+        reason = "profile"
+    except (OSError, imaplib.IMAP4.abort):
+        reason = "connection"
+    except (imaplib.IMAP4.error, ValueError, TypeError):
+        reason = "protocol"
+    except KeyboardInterrupt:
+        reason = "interrupted"
+    except Exception:
+        reason = "internal"
+    raise CheckError(reason) from None
