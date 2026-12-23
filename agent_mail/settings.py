@@ -192,6 +192,7 @@ def read_policy(obj):
         <= {
             "allowed_read_folders",
             "allow_raw_messages",
+            "allow_history",
             "limit",
             "max_message_bytes",
             "since",
@@ -204,6 +205,9 @@ def read_policy(obj):
     require(len(names) == len(set(names)))
     obj["allowed_read_folders"] = names
     require(type(obj.setdefault("allow_raw_messages", False)) is bool)
+    require(type(obj.get("allow_history", False)) is bool)
+    if obj.get("allow_history"):
+        require(len(names) <= 8, "Для истории разрешено до восьми папок.")
     validate_bounds(obj)
     return obj
 
@@ -292,3 +296,10 @@ def query(obj):
         "Неизвестный фильтр.",
     )
     return obj
+
+
+def can_history(profile):
+    return (
+        "imap" in profile
+        and profile.get("policy", {}).get("allow_history", False) is True
+    )
