@@ -284,3 +284,82 @@ class HistoryCLI(unittest.TestCase):
                 self.assertNotIn("private", str(out))
         self.fake(max_message_bytes=1)
         self.assertTrue(self.search(expected=6)["errors"])
+
+    def latest(self):
+        return self.search()["messages"][0]["id"]
+
+    def get(self, value, expected=0):
+        return self.call("get", "--id", value, expected=expected)
+
+    def test_selected(self):
+        self.fake()
+        key = self.latest()
+        result = self.get(key)["message"]
+        self.assertEqual(result["body"].strip(), "Текст")
+        self.assertEqual(self.bodies, [2])
+        self.assertNotIn("receipt", result)
+        self.assertFalse((self.path.parents[1] / "receipts.sqlite3").exists())
+        self.imap.reset_mock()
+        self.get(key + "X", 2)
+        self.get("<other@example.org>", 2)
+        self.use_profile(policy={"allow_history": True, "limit": 1})
+        self.get(key, 2)
+        self.use_profile()
+        self.get(key, 2)
+        self.imap.assert_not_called()
+
+    def test_no_body_after_refusal(self):
+        self.fake(max_message_bytes=500)
+        key = self.latest()
+        self.validity += 1
+        self.get(key, 4)
+        self.validity -= 1
+        self.excluded.add(2)
+        self.get(key, 4)
+        self.excluded.clear()
+        self.items[2] = self.message("long", "a" * 501)
+        self.get(key, 4)
+        del self.items[2]
+        self.get(key, 4)
+        self.items[2] = OSError("private")
+        self.get(key, 4)
+        self.assertEqual(self.bodies, [])
+
+    def test_plain_and_truncation(self):
+        self.fake({1: self.message("test", "a" * 20000)})
+        key = self.latest()
+        row = self.get(key)["message"]
+        self.assertTrue(row["truncated"])
+        self.assertEqual(len(row["body"]), 16384)
+        for raw in (
+            b"Content-Type: text/html\r\n\r\n<img src=private>",
+            b'Content-Disposition: attachment; filename="x.txt"\r\n\r\nprivate',
+            b'Content-Type: text/plain; name="inline"\r\n\r\nprivate',
+            b"Content-Type: message/rfc822\r\n\r\nSubject: test\r\n\r\nprivate",
+        ):
+            self.items[1] = raw
+            row = self.get(key)["message"]
+            self.assertFalse(row["text_available"])
+            self.assertNotIn("private", str(row))
+        self.items[1] = b"Content-Type: text/plain; charset=unknown-test\r\n\r\nprivate"
+        self.get(key, 4)
+
+    def test_bad_mime_and_neighbor_attachment(self):
+        self.fake({1: self.message("test")})
+        key = self.latest()
+        for header in (
+            b"Content-Type: multipart; boundary=z",
+            b"Content-Disposition: ;filename=x",
+            b"Content-Type: text/plain\r\nContent-Type: multipart/mixed",
+            b"Content-Transfer-Encoding: unknown",
+            b"Content-Transfer-Encoding: 7bit\r\nContent-Transfer-Encoding: 8bit",
+        ):
+            self.items[1] = header + b"\r\n\r\n--z\r\n\r\nPRIVATE-ATTACHMENT\r\n--z--"
+            self.get(key, 4)
+        self.items[1] = (
+            b"Content-Type: multipart/mixed; boundary=z\r\n\r\n--z\r\nContent-Type: text/plain\r\n\r\ntext"
+            b"\r\n--z\r\nContent-Disposition: attachment; filename=x\r\nContent-Type: text/plain\r\n\r\nPRIVATE-ATTACHMENT\r\n--z--\r\n"
+        )
+        row = self.get(key)["message"]
+        self.assertEqual(row["body"], "text")
+        self.assertNotIn("PRIVATE-ATTACHMENT", str(row))
