@@ -17,7 +17,7 @@ $python = Join-Path $runtime python.exe
 $sign = Get-AuthenticodeSignature $python
 if ($sign.Status -ne 'Valid' -or $sign.SignerCertificate.Subject -notlike 'CN=Python Software Foundation,*') {throw 'Invalid Python signature'}
 New-Item -ItemType Directory "$runtime/agent_mail" | Out-Null
-Copy-Item agent_mail/__init__.py,agent_mail/cli.py,agent_mail/credentials.py,agent_mail/delivery.py,agent_mail/history.py,agent_mail/inbox.py,agent_mail/settings.py "$runtime/agent_mail"
+Copy-Item agent_mail/__init__.py,agent_mail/cli.py,agent_mail/credentials.py,agent_mail/delivery.py,agent_mail/history.py,agent_mail/drafts.py,agent_mail/inbox.py,agent_mail/settings.py "$runtime/agent_mail"
 Copy-Item main.py $runtime
 Copy-Item tools/agent-mail.cmd,README.md,install-skill.ps1 $stage
 New-Item -ItemType Directory "$stage/skills/agent-mail/agents" -Force | Out-Null

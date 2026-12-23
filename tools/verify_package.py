@@ -79,6 +79,7 @@ def verify(package, runtime):
                 "agent_mail/credentials.py",
                 "agent_mail/delivery.py",
                 "agent_mail/history.py",
+                "agent_mail/drafts.py",
                 "agent_mail/inbox.py",
                 "agent_mail/settings.py",
             )

@@ -16,6 +16,7 @@ from .settings import (
     Problem,
     can_raw,
     can_history,
+    can_draft,
     can_send,
     capabilities,
 )
@@ -58,6 +59,11 @@ def parse(argv):
                 "--account", required=True, help="имя профиля из LocalAppData"
             )
         if name == "doctor":
+            p.add_argument(
+                "--drafts",
+                action="store_true",
+                help="показать локальное разрешение серверного черновика",
+            )
             p.add_argument(
                 "--history",
                 action="store_true",
@@ -126,6 +132,8 @@ def run(args):
     profile = account(args.account, None if cmd in ("send", "doctor") else "imap")
     if cmd == "doctor":
         result = capabilities(profile)
+        if args.drafts:
+            result["drafts"] = can_draft(profile)
         if args.history:
             result["history"] = can_history(profile)
         emit(result)
