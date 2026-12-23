@@ -3,7 +3,7 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
 from .credentials import password_from_windows, tls_context
-from .settings import address, line, require, Problem
+from .settings import address, line, require, Problem, can_send, credential_for
 
 
 def send(profile, draft, confirm):
@@ -22,12 +22,13 @@ def send(profile, draft, confirm):
     msg.set_content(draft["body"], charset="utf-8", cte="base64")
     if not confirm:
         return {"sent": False, "from": sender, **draft}
+    require(can_send(profile), "Отправка недоступна для профиля.")
     endpoint = profile["smtp"]
     with smtplib.SMTP_SSL(
         endpoint["server"], endpoint["port"], timeout=30, context=tls_context()
     ) as client:
         client.login(
-            sender, password_from_windows(profile["credential_target"], sender)
+            sender, password_from_windows(credential_for(profile, "smtp"), sender)
         )
         try:
             refused = client.send_message(msg, from_addr=sender, to_addrs=[recipient])

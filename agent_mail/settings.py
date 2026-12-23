@@ -81,23 +81,70 @@ def home():
     return Path(os.environ["LOCALAPPDATA"]) / "agent-mail"
 
 
-def account(name, protocol):
+def modern(profile):
+    return not {"mode", "credential_targets", "policy"}.isdisjoint(profile)
+
+
+def effective_mode(profile):
+    if modern(profile):
+        return profile.get("mode", "read-only")
+    return "full" if "smtp" in profile else "read-only"
+
+
+def can_send(profile):
+    return effective_mode(profile) == "full" and "smtp" in profile
+
+
+def credential_for(profile, protocol):
+    if "credential_targets" in profile:
+        return profile["credential_targets"][protocol]
+    return profile["credential_target"]
+
+
+def account(name, protocol=None):
     require(re.fullmatch(r"[a-zA-Z0-9_-]{1,60}", name), "Неверное имя профиля.")
     try:
         obj = read_json(home() / "accounts" / (name + ".json"))
-        require(set(obj) <= {"account", "credential_target", "imap", "smtp"})
+        require(
+            set(obj)
+            <= {
+                "account",
+                "credential_target",
+                "credential_targets",
+                "mode",
+                "imap",
+                "smtp",
+            }
+        )
         address(obj["account"])
-        require(line(obj["credential_target"]))
-        endpoint = obj[protocol]
-        require(set(endpoint) == {"server", "port"} and hostname(endpoint["server"]))
-        require(type(endpoint["port"]) is int and 1 <= endpoint["port"] <= 65535)
-        return obj
+        require(effective_mode(obj) in ("read-only", "full"))
+        endpoints = {"imap", "smtp"}.intersection(obj)
+        require(endpoints)
+        for key in endpoints:
+            endpoint = obj[key]
+            require(
+                isinstance(endpoint, dict)
+                and set(endpoint) == {"server", "port"}
+                and hostname(endpoint["server"])
+            )
+            require(type(endpoint["port"]) is int and 1 <= endpoint["port"] <= 65535)
+        if "credential_targets" in obj:
+            targets = obj["credential_targets"]
+            require(
+                "credential_target" not in obj
+                and isinstance(targets, dict)
+                and set(targets) == endpoints
+            )
+            require(all(line(value) for value in targets.values()))
+        else:
+            require(line(obj["credential_target"]))
     except (Problem, KeyError, TypeError):
         raise Problem(
-            "Проверьте профиль и настройки "
-            + protocol.upper()
-            + " в %LOCALAPPDATA%\\agent-mail\\accounts."
+            "Проверьте почтовый профиль, режим и параметры подключений."
         ) from None
+    if protocol is not None:
+        require(protocol in endpoints, "Транспорт не настроен в профиле.")
+    return obj
 
 
 def query(obj):

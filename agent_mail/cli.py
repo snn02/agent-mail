@@ -8,7 +8,7 @@ import sys
 from . import VERSION
 from .delivery import send
 from .inbox import journal, receive, remember
-from .settings import account, query, read_json, require, Problem
+from .settings import account, query, read_json, require, Problem, modern
 
 
 class Parser(argparse.ArgumentParser):
@@ -31,7 +31,10 @@ def parse(argv):
         ("check", "Проверить вход по IMAP"),
         ("preview", "Показать заголовки новых непрочитанных писем"),
         ("read", "Получить новые непрочитанные письма"),
-        ("send", "Проверить письмо или отправить с --confirm"),
+        (
+            "send",
+            "Проверить текст без сети или отправить с --confirm при разрешении SMTP",
+        ),
         ("ack", "Подтвердить обработку после read --defer-ack"),
     ]:
         p = sub.add_parser(name, help=description, description=description)
@@ -87,13 +90,19 @@ def run(args):
             result = remember(db, data["receipts"])
         emit(result)
         return 0
-    profile = account(args.account, "smtp" if cmd == "send" else "imap")
+    profile = account(args.account, None if cmd == "send" else "imap")
     if cmd == "send":
         emit(send(profile, read_json(args.draft), args.confirm))
     elif cmd == "check":
         emit(receive(profile, None, None))
     else:
         config = query(read_json(args.config) if args.config else {})
+        if modern(profile):
+            require(
+                config["folder"].upper() == "INBOX" and not getattr(args, "raw", False),
+                "Запрос запрещён профилем.",
+            )
+            config["folder"] = "INBOX"
         with journal() as db:
             result = receive(
                 profile,

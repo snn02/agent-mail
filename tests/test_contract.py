@@ -27,7 +27,8 @@ class ContractTest(unittest.TestCase):
         os.chdir(base)
         accounts = base / "agent-mail" / "accounts"
         accounts.mkdir(parents=True)
-        (accounts / "test.json").write_text(json.dumps(PROFILE), encoding="utf-8")
+        self.path = accounts / "test.json"
+        self.path.write_text(json.dumps(PROFILE), encoding="utf-8")
         self.other = base / "проект 2"
         self.other.mkdir()
         self.mail = Mailbox()
@@ -44,6 +45,7 @@ class ContractTest(unittest.TestCase):
             )
         )
         imap = stack.enter_context(patch("agent_mail.inbox.imaplib.IMAP4_SSL"))
+        self.imap = imap
         self.session = imap.return_value.__enter__.return_value
         self.session.login.return_value = ("OK", [b"ok"])
         self.session.select.side_effect = self.mail.select
@@ -174,3 +176,103 @@ class ContractTest(unittest.TestCase):
         self.call("check", expected=1)
         self.password.side_effect = KeyboardInterrupt
         self.call("check", expected=130)
+
+    def use_profile(self, **changes):
+        profile = {**PROFILE, **changes}
+        for key in list(profile):
+            if profile[key] is None:
+                del profile[key]
+        self.path.write_text(json.dumps(profile), encoding="utf-8")
+
+    def test_local_draft_and_confirm_gate(self):
+        for changes in (
+            {"smtp": None},
+            {"mode": "read-only"},
+            {"mode": "full", "smtp": None},
+            {
+                "credential_target": None,
+                "credential_targets": {"imap": "in", "smtp": "out"},
+            },
+        ):
+            with self.subTest(changes=changes):
+                self.use_profile(**changes)
+                self.assertEqual(
+                    self.call("send", "--draft", "-", data=DRAFT),
+                    {"sent": False, "from": PROFILE["account"], **DRAFT},
+                )
+                self.call("send", "--draft", "-", "--confirm", data=DRAFT, expected=2)
+        self.send_password.assert_not_called()
+        self.smtp.assert_not_called()
+        self.imap.assert_not_called()
+        self.password.assert_not_called()
+
+    def test_invalid_profile_never_grants_send(self):
+        for changes in (
+            {"mode": "FULL"},
+            {"mode": False},
+            {"mode": "unknown"},
+            {"credential_targets": {"imap": "in", "smtp": "out"}},
+            {"credential_target": None, "credential_targets": {"smtp": "out"}},
+            {
+                "credential_target": None,
+                "credential_targets": {"imap": "in", "smtp": ""},
+            },
+            {"mode": "full", "smtp": {"port": True, "server": "mail.example.org"}},
+        ):
+            self.use_profile(**changes)
+            self.call("send", "--draft", "-", "--confirm", data=DRAFT, expected=2)
+        self.smtp.assert_not_called()
+        self.send_password.assert_not_called()
+
+    def test_split_targets_no_fallback(self):
+        self.use_profile(
+            mode="full",
+            credential_target=None,
+            credential_targets={"imap": "in", "smtp": "out"},
+        )
+        self.call("check")
+        self.password.assert_called_once_with("in", PROFILE["account"])
+        client = self.smtp.return_value.__enter__.return_value
+        self.send_password.side_effect = Problem("Нет записи.", 3)
+        self.call("send", "--draft", "-", "--confirm", data=DRAFT, expected=3)
+        self.send_password.assert_called_once_with("out", PROFILE["account"])
+        client.login.assert_not_called()
+        client.send_message.assert_not_called()
+        self.send_password.side_effect = None
+        client.send_message.return_value = {}
+        self.assertTrue(
+            self.call("send", "--draft", "-", "--confirm", data=DRAFT)["sent"]
+        )
+        client.send_message.assert_called_once()
+
+    def test_modern_profile_starts_restricted(self):
+        self.use_profile(mode="full")
+        self.call("read", "--raw", expected=2)
+        self.call("preview", "--config", "-", data={"folder": "Other"}, expected=2)
+        self.password.assert_not_called()
+        self.imap.assert_not_called()
+
+    def test_windows_missing_record_and_mismatched_user(self):
+        import ctypes
+        from agent_mail.credentials import Credential, password_from_windows
+
+        record = Credential()
+        record.UserName = "other@example.org"
+
+        def mismatch(target, kind, flags, dest):
+            ctypes.cast(dest, ctypes.POINTER(ctypes.POINTER(Credential)))[0] = (
+                ctypes.pointer(record)
+            )
+            return True
+
+        with patch("agent_mail.credentials.ctypes.WinDLL", create=True) as win:
+            lib = win.return_value
+            lib.CredReadW.return_value = False
+            with self.assertRaises(Problem) as missing:
+                password_from_windows("fake", "agent@example.org")
+            self.assertEqual(missing.exception.code, 3)
+            lib.CredReadW.side_effect = mismatch
+            with self.assertRaises(Problem) as wrong:
+                password_from_windows("fake", "agent@example.org")
+            self.assertEqual(wrong.exception.code, 3)
+            lib.CredFree.assert_called_once()

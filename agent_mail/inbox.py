@@ -10,7 +10,7 @@ from email.parser import BytesParser
 from pathlib import Path
 
 from .credentials import password_from_windows, tls_context
-from .settings import home, Problem, require
+from .settings import home, Problem, require, credential_for
 
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
@@ -200,7 +200,7 @@ def receive(profile, config, db, **flags):
         user = profile["account"]
         checked(
             client.login(
-                user, password_from_windows(profile["credential_target"], user)
+                user, password_from_windows(credential_for(profile, "imap"), user)
             )
         )
         if config is None:
