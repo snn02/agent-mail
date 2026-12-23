@@ -90,6 +90,11 @@ class CheckWireTest(unittest.TestCase):
         self.imap.side_effect = [client]
         return client
 
+    def assert_session(self, client, expected):
+        # The embedded imaplib also refreshes capabilities immediately after LOGIN.
+        refreshed = expected[:2] + [b"CAPABILITY"] + expected[2:]
+        self.assertIn(client.calls, (expected, refreshed))
+
     def test_check_protocol(self):
         for mode, code, reason in (
             ("ok", 0, None),
@@ -111,7 +116,7 @@ class CheckWireTest(unittest.TestCase):
                 calls = [b"CAPABILITY", b"LOGIN", b"LIST"]
                 if mode in ("ok", "denied", "invalid"):
                     calls.append(b"EXAMINE")
-                self.assertEqual(client.calls, calls + [b"LOGOUT"])
+                self.assert_session(client, calls + [b"LOGOUT"])
         self.assertFalse(list(home().glob("*.sqlite3*")))
 
     def test_status_checks_own_header_only(self):
@@ -139,7 +144,7 @@ class CheckWireTest(unittest.TestCase):
                     calls.append(b"SEARCH")
                     if mode not in ("none", "many"):
                         calls.append(b"FETCH")
-                self.assertEqual(client.calls, calls + [b"LOGOUT"])
+                self.assert_session(client, calls + [b"LOGOUT"])
                 self.assertEqual(saved, journal.read_bytes())
         self.smtp.assert_not_called()
 
