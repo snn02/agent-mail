@@ -45,6 +45,17 @@ try {
     if ((Split-Path -Parent $actual) -eq $temp -and
         (Split-Path -Leaf $actual) -match '^agent-mail-test-[0-9a-f-]{36}$' -and
         (Test-Path -LiteralPath $actual)) {
+        # Unlink only our two junctions before recursive cleanup on Windows runners.
+        foreach ($client in '.claude', '.config/opencode') {
+            $junction = Join-Path $user "$client/skills/agent-mail"
+            if (Test-Path -LiteralPath $junction) {
+                $item = Get-Item -LiteralPath $junction
+                if ($item.LinkType -ne 'Junction' -or $item.Target -ne $skill) {
+                    throw 'Unexpected test link'
+                }
+                Remove-Item -LiteralPath $junction -Force
+            }
+        }
         [IO.Directory]::Delete($actual, $true)
     }
 }

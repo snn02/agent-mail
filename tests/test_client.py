@@ -13,21 +13,27 @@ from agent_mail.delivery import send
 from agent_mail.inbox import scan, remember, receive
 from agent_mail.settings import Problem, address, query, account, pairs
 
-PROFILE = {"account": "user@example.org", "credential_target": "test",
-           "imap": {"server": "imap.example.org", "port": 993},
-           "smtp": {"server": "smtp.example.org", "port": 465}}
+PROFILE = {
+    "account": "user@example.org",
+    "credential_target": "test",
+    "imap": {"server": "imap.example.org", "port": 993},
+    "smtp": {"server": "smtp.example.org", "port": 465},
+}
 DRAFT = {"to": "a@example.org", "subject": "Тема", "body": "Текст"}
 
 
 class Mailbox:
     validity = b"100"
     flags = b""
+
     def __init__(self):
         msg = EmailMessage()
         msg["From"] = "Example <robot@example.org>"
         msg["Subject"] = "Новый отчёт"
         msg.set_content("Проверка")
-        msg.add_attachment(b"abc", maintype="application", subtype="octet-stream", filename="a.csv")
+        msg.add_attachment(
+            b"abc", maintype="application", subtype="octet-stream", filename="a.csv"
+        )
         self.raw = msg.as_bytes()
         self.body_calls = 0
 
@@ -76,8 +82,11 @@ class InboxTest(unittest.TestCase):
         self.assertIn("eml_base64", self.read(raw=True)["messages"][0])
 
     def test_optional_filters(self):
-        for config in ({"subject": "ОТЧ"}, {"from": "robot@example.org"},
-                       {"since": "2026-03-01", "before": "2026-04-01"}):
+        for config in (
+            {"subject": "ОТЧ"},
+            {"from": "robot@example.org"},
+            {"since": "2026-03-01", "before": "2026-04-01"},
+        ):
             self.assertEqual(len(self.read(config)["messages"]), 1)
         self.assertIn("01-Mar-2026", self.client.args)
         self.assertIn("01-Apr-2026", self.client.args)
@@ -92,7 +101,9 @@ class InboxTest(unittest.TestCase):
         self.assertEqual(self.client.body_calls, 0)
 
     def test_conflict_before_profile_selection(self):
-        self.assertTrue(self.read({"filters": [{"id":"a"}, {"id":"b"}], "select":"b"})["errors"])
+        self.assertTrue(
+            self.read({"filters": [{"id": "a"}, {"id": "b"}], "select": "b"})["errors"]
+        )
         self.assertEqual(self.client.body_calls, 0)
 
     @patch("agent_mail.inbox.password_from_windows", return_value="sample")
@@ -106,23 +117,34 @@ class InboxTest(unittest.TestCase):
 
 
 class SafetyTest(unittest.TestCase):
-    @patch.dict("os.environ", {"SSLKEYLOGFILE":"invalid:/keylog"})
+    @patch.dict("os.environ", {"SSLKEYLOGFILE": "invalid:/keylog"})
     def test_tls_ignores_key_logging(self):
         self.assertIsNone(tls_context().keylog_filename)
 
     def test_validation(self):
-        for obj in ({"from": "x\r\n@a.org"}, {"since": "2026-02-31"}, {"limit": False},
-                    {"since":"2026-09-10", "before":"2026-09-01"}, {"password":"value"},
-                    {"folder":'A"\r\nLOGOUT'}, {"server":"other.example.org"}, {"subjet":"typo"}):
+        for obj in (
+            {"from": "x\r\n@a.org"},
+            {"since": "2026-02-31"},
+            {"limit": False},
+            {"since": "2026-09-10", "before": "2026-09-01"},
+            {"password": "value"},
+            {"folder": 'A"\r\nLOGOUT'},
+            {"server": "other.example.org"},
+            {"subjet": "typo"},
+        ):
             with self.assertRaises(Problem):
                 query(obj)
         with self.assertRaises(Problem):
-            pairs([("a",1),("a",2)])
+            pairs([("a", 1), ("a", 2)])
         with self.assertRaises(Problem):
             account("../other", "imap")
 
     def test_addresses(self):
-        for value in ("a@example.org,b@example.org", "x@example.org\r\nBcc: h@x.org", "A <b@x.org>"):
+        for value in (
+            "a@example.org,b@example.org",
+            "x@example.org\r\nBcc: h@x.org",
+            "A <b@x.org>",
+        ):
             with self.assertRaises(Problem):
                 address(value)
 
@@ -141,7 +163,9 @@ class SafetyTest(unittest.TestCase):
         client = factory.return_value.__enter__.return_value
         client.send_message.return_value = {}
         self.assertTrue(send(PROFILE, DRAFT, True)["sent"])
-        self.assertEqual(client.send_message.call_args.kwargs["to_addrs"], [DRAFT["to"]])
+        self.assertEqual(
+            client.send_message.call_args.kwargs["to_addrs"], [DRAFT["to"]]
+        )
         self.assertTrue(factory.call_args.kwargs["context"].check_hostname)
         client.send_message.side_effect = TimeoutError("private")
         with self.assertRaises(Problem) as e:
@@ -151,7 +175,7 @@ class SafetyTest(unittest.TestCase):
 
     @patch("agent_mail.cli.account", side_effect=OSError("private"))
     def test_no_error_echo(self, profile):
-        for args in (["check","--account","work"], ["send","--password","private"]):
+        for args in (["check", "--account", "work"], ["send", "--password", "private"]):
             out, err = io.StringIO(), io.StringIO()
             with redirect_stdout(out), redirect_stderr(err):
                 self.assertNotEqual(main(args), 0)

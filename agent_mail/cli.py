@@ -20,8 +20,11 @@ class Parser(argparse.ArgumentParser):
 
 
 def parse(argv):
-    cli = Parser(prog="agent-mail", description="Почта для Windows. Вывод JSON UTF-8.",
-                 epilog="Пример: agent-mail read --account work --config read.local.json")
+    cli = Parser(
+        prog="agent-mail",
+        description="Почта для Windows. Вывод JSON UTF-8.",
+        epilog="Пример: agent-mail read --account work --config read.local.json",
+    )
     cli.add_argument("--version", action="version", version="%(prog)s " + VERSION)
     sub = cli.add_subparsers(dest="command", required=True)
     for name, description in [
@@ -33,22 +36,46 @@ def parse(argv):
     ]:
         p = sub.add_parser(name, help=description, description=description)
         if name != "ack":
-            p.add_argument("--account", required=True, help="имя профиля из LocalAppData")
+            p.add_argument(
+                "--account", required=True, help="имя профиля из LocalAppData"
+            )
         if name in ("preview", "read"):
             p.add_argument("--config", help="файл JSON с фильтрами или - для stdin")
         if name == "read":
-            p.add_argument("--raw", action="store_true", help="выдать исходник MIME в base64")
-            p.add_argument("--defer-ack", action="store_true", help="отложить запись о получении до ack")
+            p.add_argument(
+                "--raw", action="store_true", help="выдать исходник MIME в base64"
+            )
+            p.add_argument(
+                "--defer-ack",
+                action="store_true",
+                help="отложить запись о получении до ack",
+            )
         if name == "send":
-            p.add_argument("--draft", required=True, help="JSON с to, subject, body или - для stdin")
-            p.add_argument("--confirm", action="store_true", help="отправить одно письмо через SMTP")
+            p.add_argument(
+                "--draft",
+                required=True,
+                help="JSON с to, subject, body или - для stdin",
+            )
+            p.add_argument(
+                "--confirm",
+                action="store_true",
+                help="отправить одно письмо через SMTP",
+            )
         if name == "ack":
-            p.add_argument("--input", required=True, help="JSON с массивом receipts или - для stdin")
+            p.add_argument(
+                "--input",
+                required=True,
+                help="JSON с массивом receipts или - для stdin",
+            )
     return cli.parse_args(argv or ["--help"])
 
 
 def emit(result, error=False):
-    print(json.dumps(result, ensure_ascii=False), file=sys.stderr if error else sys.stdout, flush=True)
+    print(
+        json.dumps(result, ensure_ascii=False),
+        file=sys.stderr if error else sys.stdout,
+        flush=True,
+    )
 
 
 def run(args):
@@ -68,7 +95,13 @@ def run(args):
     else:
         config = query(read_json(args.config) if args.config else {})
         with journal() as db:
-            result = receive(profile, config, db, preview=cmd == "preview", raw=getattr(args, "raw", False))
+            result = receive(
+                profile,
+                config,
+                db,
+                preview=cmd == "preview",
+                raw=getattr(args, "raw", False),
+            )
             if cmd == "read" and not args.defer_ack and result["messages"]:
                 remember(db, [row["receipt"] for row in result["messages"]])
             emit(result)
@@ -86,10 +119,19 @@ def main(argv=None):
     except KeyboardInterrupt:
         message, code = "Прервано. Проверьте состояние перед повтором.", 130
     except sqlite3.Error:
-        message, code = "Журнал получения занят или недоступен. Проверьте LocalAppData.", 1
+        message, code = (
+            "Журнал получения занят или недоступен. Проверьте LocalAppData.",
+            1,
+        )
     except (imaplib.IMAP4.error, smtplib.SMTPException, OSError):
-        message, code = "Проверьте сеть, TLS и вход. Перед повтором отправки проверьте доставку.", 4
+        message, code = (
+            "Проверьте сеть, TLS и вход. Перед повтором отправки проверьте доставку.",
+            4,
+        )
     except Exception:
-        message, code = "Ошибка обработки. Проверьте входные данные и совместимость версии.", 1
+        message, code = (
+            "Ошибка обработки. Проверьте входные данные и совместимость версии.",
+            1,
+        )
     emit({"error": message, "code": code}, True)
     return code
