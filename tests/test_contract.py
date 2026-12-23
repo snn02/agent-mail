@@ -455,3 +455,43 @@ class ContractTest(unittest.TestCase):
             self.call("read", "--raw", expected=0 if info["raw"] else 2)
         self.smtp.assert_called_once()
         self.imap.assert_called_once()
+
+    def test_allowed_folder_beyond_inbox_and_no_ack_after_denial(self):
+        self.use_profile(mode="read-only", policy={"allowed_read_folders": ["Team"]})
+
+        def select(folder, readonly):
+            self.assertEqual(folder, '"Team"')
+            self.assertTrue(readonly)
+            return "OK", [b"1"]
+
+        self.session.select.side_effect = select
+        args = ["read", "--config", "-", "--defer-ack"]
+        self.call(*args, data={"folder": "INBOX"}, expected=2)
+        self.call(*args, "--raw", data={"folder": "Team"}, expected=2)
+        self.assertFalse((self.path.parents[1] / "receipts.sqlite3").exists())
+        self.imap.assert_not_called()
+        self.password.assert_not_called()
+        msg = self.call(*args, data={"folder": "Team"})["messages"][0]
+        self.assertEqual(msg["attachments"], ["a.csv"])
+        self.assertEqual(self.call(*args, data={"folder": "Team"})["messages"], [msg])
+        self.call("ack", "--input", "-", data={"receipts": [msg["receipt"]]})
+        self.assertFalse(self.call(*args, data={"folder": "Team"})["messages"])
+
+    def test_malformed_profile_is_rejected_by_all_account_commands(self):
+        for bad in (
+            '{"mode":"read-only","mode":"full"}',
+            '{"policy":null}',
+            '{"policy":{"allow_raw_messages":true,"allow_raw_messages":false}}',
+            '{"mode":"full","unknown":true}',
+        ):
+            text = json.dumps(PROFILE)[:-1] + "," + bad[1:]
+            self.path.write_text(text, encoding="utf-8")
+            for cmd in ("doctor", "check", "preview", "read"):
+                self.call(cmd, expected=2)
+            self.call("send", "--draft", "-", data=DRAFT, expected=2)
+            self.call("send", "--draft", "-", "--confirm", data=DRAFT, expected=2)
+        self.password.assert_not_called()
+        self.send_password.assert_not_called()
+        self.smtp.assert_not_called()
+        self.imap.assert_not_called()
+        self.assertFalse((self.path.parents[1] / "receipts.sqlite3").exists())
