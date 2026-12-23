@@ -157,7 +157,25 @@ def prepare(client, profile, name, data, parts):
     }
 
 
-def unique_parent(client, parent, uid, since, before):
+def validate_hits(hits):
+    expect(
+        isinstance(hits, list)
+        and len(hits) == 1
+        and isinstance(hits[0], bytes)
+        and len(hits[0]) <= 16384
+    )
+    if hits[0]:
+        tokens = hits[0].split(b" ")
+        expect(
+            len(set(tokens)) == len(tokens)
+            and all(
+                re.fullmatch(rb"[1-9]\d{0,9}", token) and int(token) <= MAX_UID
+                for token in tokens
+            )
+        )
+
+
+def unique_parent(client, parent, uid, since, before, *, strict=False):
     # Strictly bounded syntax before quoting. Search the same folder and period.
     unique = checked(
         client.uid(
@@ -173,6 +191,8 @@ def unique_parent(client, parent, uid, since, before):
             f'"{parent}"',
         )
     )
+    if strict:
+        validate_hits(unique)
     return unique == [str(uid).encode()]
 
 
@@ -266,7 +286,7 @@ def create(profile, name, path):
     return recorded(key, state)
 
 
-def draft_headers(client, profile, item, section):
+def draft_headers(client, profile, item, section, *, strict=False):
     if destination(client, profile) != item.validity:
         return None
     expected = message_id(profile, item.nonce)
@@ -278,6 +298,8 @@ def draft_headers(client, profile, item, section):
     hits = checked(
         client.uid("search", None, *args, "HEADER", "Message-ID", f'"{expected}"')
     )
+    if strict:
+        validate_hits(hits)
     if (
         len(hits) != 1
         or not isinstance(hits[0], bytes)
@@ -313,7 +335,7 @@ def observe(client, profile, item):
     )
 
 
-def link_fields(raw, required):
+def link_fields(raw, required, *, own=None):
     """Only parse complete, single-valued ID fields. No MIME decoding."""
     if not raw.endswith(b"\r\n\r\n"):
         return {}
@@ -324,7 +346,10 @@ def link_fields(raw, required):
         if key not in required or key in result or not value.isascii():
             return {}
         identifier = value.strip(b" \t").decode("ascii")
-        if not valid_identifier(identifier):
+        if own is not None and key == b"message-id":
+            if identifier != own:
+                return {}
+        elif not valid_identifier(identifier):
             return {}
         result[key] = identifier
     return result if result.keys() == required else {}
@@ -341,15 +366,17 @@ def reply_link(client, profile, item, parts):
     if not len(raw) <= size <= maximum:
         return "unverified"
     parent = link_fields(raw, {b"message-id"}).get(b"message-id")
-    if not parent or not unique_parent(client, parent, uid, since, before):
+    if not parent or not unique_parent(client, parent, uid, since, before, strict=True):
         return "unverified"
     reply = draft_headers(
-        client, profile, item, "HEADER.FIELDS (MESSAGE-ID IN-REPLY-TO)"
+        client, profile, item, "HEADER.FIELDS (MESSAGE-ID IN-REPLY-TO)", strict=True
     )
     if reply is None:
         return "unverified"
-    fields = link_fields(reply, {b"message-id", b"in-reply-to"})
-    if fields.get(b"message-id") != message_id(profile, item.nonce):
+    fields = link_fields(
+        reply, {b"message-id", b"in-reply-to"}, own=message_id(profile, item.nonce)
+    )
+    if not fields:
         return "unverified"
     return "match" if fields[b"in-reply-to"] == parent else "mismatch"
 

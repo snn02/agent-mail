@@ -159,3 +159,25 @@ class VerifyTest(unittest.TestCase):
         (home() / "drafts.sqlite3").write_bytes(b"broken")
         self.draft("verify", self.data, expected=1)
         self.session.append.assert_not_called()
+
+    def test_strict_search_replies(self):
+        self.setup_reply()
+        for bad in (b"bad", b"0", b"4294967296", b"7 7", b"9 bad"):
+            self.hits = bad
+            self.draft("verify", self.data, expected=4)
+            self.hits = b"7"
+            self.matches = bad
+            self.draft("verify", self.data, expected=4)
+            self.matches = b"9"
+        self.session.append.assert_not_called()
+
+    def test_own_id_compared_exactly(self):
+        from agent_mail.drafts import link_fields
+
+        own = "<nonce@" + "long." * 27 + "org>"
+        raw = f"Message-ID: {own}\r\n\r\n".encode()
+        self.assertEqual(
+            link_fields(raw, {b"message-id"}, own=own), {b"message-id": own}
+        )
+        self.assertFalse(link_fields(raw, {b"message-id"}, own=own.upper()))
+        self.assertFalse(link_fields(raw, {b"message-id"}))
