@@ -19,13 +19,15 @@ def suspicious(name, data):
         r"(?i)(^|/)\.env|(\.eml|\.local\.json|\.sqlite\d*|\.db|\.pem|\.pfx|\.key|\.log)$",
         name,
     ) or re.search(
-        rb"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[\w]{40,}|AKIA[A-Z0-9]{16}|(?i:password|api_key|token)\s*[:=]\s*['\"][^'\"]{12,}['\"]",
+        rb"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[\w]{40,}|AKIA[A-Z0-9]{16}|(?i:password|api_key|token)['\"]?\s*[:=]\s*['\"][^'\"]{12,}['\"]",
         data,
     )
 
 
 def main():
     require(suspicious("file", b"ghp_" + b"A" * 36), "token detector")
+    sample = b'{"password": "' + b"x" * 20 + b'"}'
+    require(suspicious("config.json", sample), "JSON secret detector")
     require(suspicious("test.local.json", b""), "profile detector")
     files = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")
     for name in filter(None, files):
