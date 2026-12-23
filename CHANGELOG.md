@@ -1,6 +1,8 @@
 # Изменения
 
-## В подготовке — 1.6.0
+## [1.6.0](https://github.com/snn02/agent-mail/releases/tag/v1.6.0) — 24 декабря 2026 года
+
+[Проверка поставки и ретроспектива](docs/releases/v1.6.0.md)
 
 - [#79](https://github.com/snn02/agent-mail/issues/79), [#80](https://github.com/snn02/agent-mail/issues/80) — команда `check --drafts` проверяет назначение одной настроенной папки по IMAP без выбора письма, чтения переписки и записи.
 - [#29](https://github.com/snn02/agent-mail/issues/29), [#83](https://github.com/snn02/agent-mail/issues/83), [#86](https://github.com/snn02/agent-mail/issues/86) — отдельно описаны права на сервере, локальная проверка, порядок сетевой диагностики и остановка при отказе. Обновлён необязательный навык.
