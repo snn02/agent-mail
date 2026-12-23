@@ -235,20 +235,6 @@ def exercise(base, package, previous, old_version, pwsh, unsupported):
     archive_data["policy"]["draft_folder"] = "Drafts"
     approved = json.dumps(archive_data).encode()
     enabled.write_bytes(approved)
-    subprocess.run(
-        [
-            str(active / "runtime/python.exe"),
-            "-I",
-            "-B",
-            "-c",
-            "from agent_mail.operations import reserve,account_scope,fingerprint; from agent_mail.settings import account; reserve('c'*32,account_scope(account('drafts'),'drafts'),fingerprint('test'),321)",
-        ],
-        cwd=base,
-        env=env,
-        check=True,
-        timeout=30,
-    )
-    reserved = drafts.read_bytes()
     active.rename(home / "clean")
     install(unsupported)
     folder = active
@@ -264,11 +250,25 @@ def exercise(base, package, previous, old_version, pwsh, unsupported):
         "Old client accepted new permissions",
     )
     require(
-        enabled.read_bytes() == approved and drafts.read_bytes() == reserved,
+        enabled.read_bytes() == approved and not drafts.exists(),
         "Unsupported client changed draft data",
     )
     active.rename(home / "unsupported")
     install(previous)
+    subprocess.run(
+        [
+            str(active / "runtime/python.exe"),
+            "-I",
+            "-B",
+            "-c",
+            "from agent_mail.operations import reserve,account_scope,fingerprint; from agent_mail.settings import account; reserve('c'*32,account_scope(account('drafts'),'drafts'),fingerprint('test'),321)",
+        ],
+        cwd=base,
+        env=env,
+        check=True,
+        timeout=30,
+    )
+    reserved = drafts.read_bytes()
     expected_profile = (active / "examples/account.json").read_bytes()
     profile.write_bytes(expected_profile)
     confirm(check(old_version))
