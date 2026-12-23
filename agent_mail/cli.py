@@ -41,6 +41,7 @@ def parse(argv):
         ("doctor", "Показать локальные возможности профиля без сети и чтения пароля"),
         ("search", "Искать письма в истории в пределах политики"),
         ("get", "Прочитать текст письма из истории по id без изменения флагов"),
+        ("thread", "Прочитать доступную часть цепочки по id из поиска"),
         ("folders", "Проверить доступные папки истории"),
         ("check", "Проверить вход по IMAP"),
         ("preview", "Показать заголовки новых непрочитанных писем"),
@@ -64,7 +65,7 @@ def parse(argv):
             )
         if name in ("preview", "read"):
             p.add_argument("--config", help="файл JSON с фильтрами или - для stdin")
-        if name == "get":
+        if name in ("get", "thread"):
             p.add_argument(
                 "--id", required=True, help="идентификатор результата search"
             )
@@ -130,12 +131,13 @@ def run(args):
         emit(result)
     elif cmd == "get":
         emit(history.get(profile, args.account, args.id))
-    elif cmd in ("folders", "search"):
-        output = (
-            history.folders(profile)
-            if cmd == "folders"
-            else history.search(profile, args.account, args.config)
-        )
+    elif cmd in ("folders", "search", "thread"):
+        if cmd == "folders":
+            output = history.folders(profile)
+        elif cmd == "search":
+            output = history.search(profile, args.account, args.config)
+        else:
+            output = history.thread(profile, args.account, args.id)
         emit(output)
         if output["errors"]:
             emit({"error": "Частичный результат. Проверьте errors в JSON."}, True)
