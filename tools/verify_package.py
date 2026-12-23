@@ -21,9 +21,9 @@ def require(condition, reason):
 
 
 BASELINE = (
-    "v1.5.0",
+    "v1.6.0",
     "agent-mail-windows-x64.zip",
-    "d3465164afaef3e4dab82e443d77ef801dfe137b754744c68c9c8e82f62ba528",
+    "50fba2b595e7cf2164d3e07b9ad85be567f40d097e072bfa6d3416828f544292",
 )
 
 PRE_DRAFTS = (
@@ -193,6 +193,47 @@ def check_examples(package, pwsh):
     print("ZIP links and offline PowerShell installation, doctor, preview passed")
 
 
+def check_diagnostics(folder, base, env):
+    code = r"""
+from unittest.mock import patch
+import sys, runpy
+with patch("socket.create_connection", side_effect=AssertionError), patch("agent_mail.inbox.password_from_windows",return_value="synthetic"), patch("agent_mail.inbox.imaplib.IMAP4_SSL") as imap:
+    server = imap.return_value.__enter__.return_value
+    server.login.return_value = ("OK", [b"ok"])
+    server.list.return_value = ("OK", [b'(\\Drafts) "/" "Drafts"'])
+    server.select.return_value = ("OK", [b"0"])
+    server.response.return_value = ("UIDVALIDITY", [b"321"])
+    sys.argv.pop(0)
+    runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+    runtime = folder / "runtime"
+    result = subprocess.run(
+        [
+            str(runtime / "python.exe"),
+            "-I",
+            "-B",
+            "-c",
+            code,
+            str(runtime / "main.py"),
+            "check",
+            "--account",
+            "drafts",
+            "--drafts",
+        ],
+        cwd=base,
+        env=env,
+        capture_output=True,
+        timeout=30,
+    )
+    require(
+        result.returncode == 0
+        and not result.stderr
+        and json.loads(result.stdout)
+        == {"connected": True, "draft_folder_verified": True, "append_checked": False},
+        "Draft diagnostics changed",
+    )
+
+
 def exercise(base, package, previous, old_version, pwsh, unsupported):
     version = ast.literal_eval(
         Path("agent_mail/__init__.py").read_text().split("=", 1)[1].strip()
@@ -356,6 +397,7 @@ def exercise(base, package, previous, old_version, pwsh, unsupported):
     expected_profile = (active / "examples/account.json").read_bytes()
     profile.write_bytes(expected_profile)
     confirm(check(old_version))
+    check_diagnostics(active, base, env)
     skill = base / ".agents/skills/agent-mail"
     source = active / "skills/agent-mail"
     expected_skill = {
@@ -392,6 +434,7 @@ def exercise(base, package, previous, old_version, pwsh, unsupported):
     install(package)
     for expected in (version, old_version):
         folder = check(expected)
+        check_diagnostics(folder, base, env)
         verify_skill()
         require(
             enabled.read_bytes() == approved and drafts.read_bytes() == reserved,
