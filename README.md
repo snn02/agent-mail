@@ -113,6 +113,38 @@ preview читает только заголовки. read возвращает 
 
 Серверные флаги не меняются. Журнал в %LOCALAPPDATA%\agent-mail\receipts.sqlite3 хранит хеши пути текущего проекта, сервера, ящика, папки, UIDVALIDITY и UID. Другая рабочая папка имеет отдельную историю. Удаление журнала или перенос проекта допускает повтор. При обычном read выдача фиксируется после сброса stdout. Если обработка может прерваться, используйте read --defer-ack, сохраните результаты и выполните ack --input - с JSON `{"receipts":["<receipt из сообщения>"]}` в stdin. До ack повторная выдача возможна. Обеспечьте одного потребителя и идемпотентную запись.
 
+## Ответ в серверных черновиках с версии 1.5
+
+Для записи без отправки владелец выбирает mode=drafts, IMAP без SMTP и политику, например `{"allow_history":true,"draft_folder":"Drafts"}`. Наличие full само по себе права записи не даёт. Владелец отдельно разрешает папку. Сервер должен подтвердить её назначение. [Порядок работы и восстановление после сбоя](https://github.com/snn02/agent-mail/blob/main/docs/drafts.md).
+
+Пример PowerShell 7 для разрешённого профиля. Задайте $id из результата search. Для новой операции сохраните один ключ, чтобы проверить результат из любого проекта.
+
+```powershell
+$mail = Join-Path $env:LOCALAPPDATA 'agent-mail\bin\agent-mail.cmd'
+$info = & $mail doctor --account work --history --drafts
+if ($LASTEXITCODE) { throw 'Проверьте версию и профиль' }
+$rights = $info | ConvertFrom-Json
+if (!$rights.history -or !$rights.drafts) { throw 'Запись недоступна' }
+$request = @{key=[guid]::NewGuid().ToString('N'); id=$id; to='team@example.org'; subject='Ответ'; body='Срок согласован.'}
+$raw = $request | ConvertTo-Json -Compress | & $mail draft preview --account work --input -
+if ($LASTEXITCODE) { throw 'Просмотр недоступен' }
+$view = $raw | ConvertFrom-Json
+$view
+```
+
+Просмотр обращается к IMAP без записи. Сверьте источник, папку, отправителя, адресата и весь текст. Черновик может синхронизироваться с другими устройствами. Только после явного согласования выполните один раз.
+
+```powershell
+$request.confirmation = $view.confirmation
+$request | ConvertTo-Json -Compress | & $mail draft create --account work --input - --confirm
+```
+
+При обрыве или коде 5 остановитесь и проверьте состояние по исходному ключу. Для отдельной сверки по сети есть --check. При unknown не повторяйте запись с другим ключом.
+
+```powershell
+@{key=$request.key} | ConvertTo-Json -Compress | & $mail draft status --account work --input -
+```
+
 ## Проверить исходящее письмо
 
 JSON письма содержит to (один ASCII-адрес), subject (одна строка) и body (обычный текст). Отправитель берётся из профиля. Команда работает с примером read-only. Она возвращает локальный черновик с sent=false без обращения к сети и без записи в почтовый ящик.
