@@ -9,7 +9,7 @@ from email.parser import BytesParser
 from email.message import EmailMessage
 from email.policy import SMTP
 from email.utils import formatdate
-from .history import peek, MAX_UID
+from .history import peek, MAX_UID, HISTORY_MAX, candidates
 from .history import selected, ID_PATTERN, authorized_folders, resolve, examine, expect
 from .history import number, select_readonly
 from .inbox import open_imap, authenticate
@@ -98,6 +98,16 @@ def request(profile, name, path, create=False):
     return data, resolve(profile, name, data["id"])
 
 
+def valid_identifier(value):
+    if not ID_PATTERN.fullmatch(value):
+        return False
+    left, right = value[1:-1].split("@")
+    return all(left.split(".")) and all(
+        part and not part.startswith("-") and not part.endswith("-")
+        for part in right.split(".")
+    )
+
+
 def identifiers(header, field):
     values = [v for k, v in header.raw_items() if k.lower() == field]
     if not values:
@@ -105,13 +115,7 @@ def identifiers(header, field):
     require(len(values) == 1)
     items = values[0].split()
     require(0 < len(items) <= 50 and len(set(items)) == len(items))
-    for item in items:
-        require(ID_PATTERN.fullmatch(item))
-        left, right = item[1:-1].split("@")
-        require(
-            all(left.split("."))
-            and all(x and x[0] != "-" and x[-1] != "-" for x in right.split("."))
-        )
+    require(all(valid_identifier(item) for item in items))
     return items
 
 
@@ -126,23 +130,8 @@ def prepare(client, profile, name, data, parts):
     if not refs and len(prior) == 1:
         refs = prior
     require(parent not in refs and parent not in prior)
-    # Strictly bounded syntax before quoting. Search the same folder and period.
-    unique = checked(
-        client.uid(
-            "search",
-            None,
-            "UNDELETED",
-            "SINCE",
-            imap_day(since),
-            "BEFORE",
-            imap_day(before),
-            "HEADER",
-            "Message-ID",
-            f'"{parent}"',
-        )
-    )
     require(
-        unique == [str(uid).encode()],
+        unique_parent(client, parent, uid, since, before),
         "Не удалось однозначно определить исходное письмо.",
     )
     validity = destination(client, profile)
@@ -166,6 +155,25 @@ def prepare(client, profile, name, data, parts):
             "subject": row["subject"],
         },
     }
+
+
+def unique_parent(client, parent, uid, since, before):
+    # Strictly bounded syntax before quoting. Search the same folder and period.
+    unique = checked(
+        client.uid(
+            "search",
+            None,
+            "UNDELETED",
+            "SINCE",
+            imap_day(since),
+            "BEFORE",
+            imap_day(before),
+            "HEADER",
+            "Message-ID",
+            f'"{parent}"',
+        )
+    )
+    return unique == [str(uid).encode()]
 
 
 def imap_day(day):
@@ -258,9 +266,9 @@ def create(profile, name, path):
     return recorded(key, state)
 
 
-def observe(client, profile, item):
+def draft_headers(client, profile, item, section):
     if destination(client, profile) != item.validity:
-        return False
+        return None
     expected = message_id(profile, item.nonce)
     policy = profile["policy"]
     args = ["UNDELETED", "DRAFT"]
@@ -275,21 +283,26 @@ def observe(client, profile, item):
         or not isinstance(hits[0], bytes)
         or not re.fullmatch(rb"[1-9]\d{0,9}", hits[0])
     ):
-        return False
+        return None
     uid = int(hits[0])
     if uid > MAX_UID:
-        return False
+        return None
     maximum = min(policy.get("max_message_bytes", 128 * 1024), 128 * 1024)
-    result = peek(
-        client, uid, "HEADER.FIELDS (MESSAGE-ID)", min(maximum, 1024), draft=True
-    )
+    result = peek(client, uid, section, min(maximum, 1024), draft=True)
     if result is None:
-        return False
+        return None
     raw, size, _ = result
     if not len(raw) <= size <= maximum:
+        return None
+    # IMAP HEADER is a substring search. The caller must check exact IDs.
+    return raw
+
+
+def observe(client, profile, item):
+    raw = draft_headers(client, profile, item, "HEADER.FIELDS (MESSAGE-ID)")
+    if raw is None:
         return False
-    # IMAP HEADER is a substring search. Confirm exactly one field, without
-    # downloading the subject, recipients, text or any other message.
+    expected = message_id(profile, item.nonce)
     return bool(
         re.fullmatch(
             rb"(?i:message-id):[ \t]*"
@@ -298,6 +311,65 @@ def observe(client, profile, item):
             raw,
         )
     )
+
+
+def link_fields(raw, required):
+    """Only parse complete, single-valued ID fields. No MIME decoding."""
+    if not raw.endswith(b"\r\n\r\n"):
+        return {}
+    result = {}
+    for field in raw[:-4].split(b"\r\n"):
+        key, _, value = field.partition(b":")
+        key = key.lower()
+        if key not in required or key in result or not value.isascii():
+            return {}
+        identifier = value.strip(b" \t").decode("ascii")
+        if not valid_identifier(identifier):
+            return {}
+        result[key] = identifier
+    return result if result.keys() == required else {}
+
+
+def reply_link(client, profile, item, parts):
+    folder, validity, uid, since, before = parts
+    if examine(client, folder) != validity or candidates(
+        client, uid, uid, since, before
+    ) != [uid]:
+        return "unverified"
+    maximum = min(profile["policy"].get("max_message_bytes", HISTORY_MAX), HISTORY_MAX)
+    raw, size, _ = peek(client, uid, "HEADER.FIELDS (MESSAGE-ID)", min(1024, maximum))
+    if not len(raw) <= size <= maximum:
+        return "unverified"
+    parent = link_fields(raw, {b"message-id"}).get(b"message-id")
+    if not parent or not unique_parent(client, parent, uid, since, before):
+        return "unverified"
+    reply = draft_headers(
+        client, profile, item, "HEADER.FIELDS (MESSAGE-ID IN-REPLY-TO)"
+    )
+    if reply is None:
+        return "unverified"
+    fields = link_fields(reply, {b"message-id", b"in-reply-to"})
+    if fields.get(b"message-id") != message_id(profile, item.nonce):
+        return "unverified"
+    return "match" if fields[b"in-reply-to"] == parent else "mismatch"
+
+
+def verify(profile, name, path):
+    data, parts = request(profile, name, path, create=True)
+    item = operations.lookup(
+        data["key"], operations.account_scope(profile, name), fingerprint(data)
+    )
+    result = {"state": item.state if item else "not_found", "link": "unverified"}
+    if item and item.state in {"saved", "unknown"}:
+        require(account(name, "imap") == profile, "Профиль изменён.")
+        with open_imap(profile) as client:
+            authenticate(
+                client,
+                profile,
+                credential_error=Problem("Проверьте запись Windows для IMAP.", 3),
+            )
+            result["link"] = reply_link(client, profile, item, parts)
+    return result
 
 
 def status(profile, name, path, check):

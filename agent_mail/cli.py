@@ -62,8 +62,8 @@ def parse(argv):
         if name == "draft":
             p.add_argument(
                 "action",
-                choices=("preview", "create", "status"),
-                help="preview без записи, create с confirmation и --confirm, status только с key",
+                choices=("preview", "create", "status", "verify"),
+                help="preview без записи, create с confirmation и --confirm, status только с key, verify с исходным JSON create и без записи",
             )
             p.add_argument(
                 "--input",
@@ -178,6 +178,8 @@ def run(args):
         try:
             if args.action == "status":
                 emit(drafts.status(profile, args.account, args.input, args.check))
+            elif args.action == "verify":
+                emit(drafts.verify(profile, args.account, args.input))
             else:
                 emit(operation(profile, args.account, args.input))
         except sqlite3.Error:
