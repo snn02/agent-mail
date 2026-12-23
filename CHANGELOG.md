@@ -1,6 +1,8 @@
 # Изменения
 
-## В подготовке — 1.3.0
+## [1.3.0](https://github.com/snn02/agent-mail/releases/tag/v1.3.0) — 23 декабря 2026 года
+
+[Проверка поставки и ретроспектива](docs/releases/v1.3.0.md)
 
 - [#23](https://github.com/snn02/agent-mail/issues/23), [#24](https://github.com/snn02/agent-mail/issues/24) — режимы read-only и full, раздельные ссылки на хранилище для IMAP и SMTP, локальная проверка исходящего текста без SMTP.
 - [#25](https://github.com/snn02/agent-mail/issues/25) — ограничения папок, периода, числа писем, размера и выдачи MIME в профиле владельца.
