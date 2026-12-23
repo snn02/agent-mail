@@ -11,13 +11,14 @@ import test_create
 
 
 CHILD = """
-import os,sys
+import os,sys,tempfile
 from pathlib import Path
 sys.path[:0]=sys.argv[1:3]
 from test_create import CreateTest
 from agent_mail.cli import main
 base=os.environ["LOCALAPPDATA"]
 project=Path.cwd()
+tempfile.tempdir=str(project)
 case=CreateTest()
 try:
     case.setUp()
