@@ -21,6 +21,12 @@ def require(condition, reason):
 
 
 BASELINE = (
+    "v1.5.0",
+    "agent-mail-windows-x64.zip",
+    "d3465164afaef3e4dab82e443d77ef801dfe137b754744c68c9c8e82f62ba528",
+)
+
+PRE_DRAFTS = (
     "v1.4.0",
     "agent-mail-windows-x64.zip",
     "bb1b407c38aa6b4ff4a7b26d0bf2947c93ecaef576ad83ffc33780241dc44b22",
@@ -28,9 +34,14 @@ BASELINE = (
 
 
 def previous_release(directory, stable=None):
-    tag, filename, digest = BASELINE
+    if stable is not None:
+        require(BASELINE[0] == stable, "Outdated upgrade baseline")
+    return pinned_release(directory, BASELINE)
+
+
+def pinned_release(directory, spec):
+    tag, filename, digest = spec
     require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag), "Invalid baseline version")
-    require(stable is None or tag == stable, "Outdated upgrade baseline")
     path = directory / f"agent-mail-{tag}.zip"
 
     def verify_hash(candidate):
@@ -98,7 +109,7 @@ def verify(package, runtime):
     print(f"ZIP verified: {len(expected)} files")
 
 
-def exercise(base, package, previous, old_version, pwsh):
+def exercise(base, package, previous, old_version, pwsh, unsupported):
     version = ast.literal_eval(
         Path("agent_mail/__init__.py").read_text().split("=", 1)[1].strip()
     )
@@ -181,14 +192,13 @@ def exercise(base, package, previous, old_version, pwsh):
         require(
             archive_profile.read_bytes() == archive_bytes, "History profile changed"
         )
-        if expected == version:
-            for name in ("test", "history", "legacy"):
-                info = json.loads(run(folder, "doctor", "--account", name))
-                require(
-                    json.loads(run(folder, "doctor", "--account", name, "--drafts"))
-                    == {**info, "drafts": False},
-                    "Draft rights expanded",
-                )
+        for name in ("test", "history", "legacy"):
+            info = json.loads(run(folder, "doctor", "--account", name))
+            require(
+                json.loads(run(folder, "doctor", "--account", name, "--drafts"))
+                == {**info, "drafts": False},
+                "Draft rights expanded",
+            )
         return folder
 
     def confirm(folder):
@@ -240,6 +250,24 @@ def exercise(base, package, previous, old_version, pwsh):
     )
     reserved = drafts.read_bytes()
     active.rename(home / "clean")
+    install(unsupported)
+    folder = active
+    result = subprocess.run(
+        [str(folder / "agent-mail.cmd"), "doctor", "--account", "drafts"],
+        env=env,
+        cwd=base,
+        capture_output=True,
+        timeout=30,
+    )
+    require(
+        result.returncode == 2 and not result.stdout,
+        "Old client accepted new permissions",
+    )
+    require(
+        enabled.read_bytes() == approved and drafts.read_bytes() == reserved,
+        "Unsupported client changed draft data",
+    )
+    active.rename(home / "unsupported")
     install(previous)
     expected_profile = (active / "examples/account.json").read_bytes()
     profile.write_bytes(expected_profile)
@@ -285,36 +313,21 @@ def exercise(base, package, previous, old_version, pwsh):
             enabled.read_bytes() == approved and drafts.read_bytes() == reserved,
             "Draft profile or journal changed",
         )
-        if expected == version:
-            rights = json.loads(
-                run(folder, "doctor", "--account", "drafts", "--drafts")
+        rights = json.loads(run(folder, "doctor", "--account", "drafts", "--drafts"))
+        require(rights["drafts"] and not rights["send"], "Wrong draft permissions")
+        status = json.loads(
+            run(
+                folder,
+                "draft",
+                "status",
+                "--account",
+                "drafts",
+                "--input",
+                "-",
+                data=json.dumps({"key": "c" * 32}).encode(),
             )
-            require(rights["drafts"] and not rights["send"], "Wrong draft permissions")
-            status = json.loads(
-                run(
-                    folder,
-                    "draft",
-                    "status",
-                    "--account",
-                    "drafts",
-                    "--input",
-                    "-",
-                    data=json.dumps({"key": "c" * 32}).encode(),
-                )
-            )
-            require(status == {"state": "unknown"}, "Lost draft reservation")
-        else:
-            result = subprocess.run(
-                [str(folder / "agent-mail.cmd"), "doctor", "--account", "drafts"],
-                env=env,
-                cwd=base,
-                capture_output=True,
-                timeout=30,
-            )
-            require(
-                result.returncode == 2 and not result.stdout,
-                "Old client accepted new permissions",
-            )
+        )
+        require(status == {"state": "unknown"}, "Lost draft reservation")
         require(db.read_bytes() == saved, "State changed during upgrade")
         confirm(folder)
         require(db.read_bytes() == saved, "Duplicate receipt changed journal")
@@ -346,4 +359,7 @@ if __name__ == "__main__":
     verify(args.package, args.runtime)
     previous, old_version = previous_release(Path("build"), args.stable)
     with tempfile.TemporaryDirectory(prefix="Проверка почты ") as temp:
-        exercise(Path(temp), args.package, previous, old_version, args.pwsh)
+        unsupported, _ = pinned_release(Path("build"), PRE_DRAFTS)
+        exercise(
+            Path(temp), args.package, previous, old_version, args.pwsh, unsupported
+        )

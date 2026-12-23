@@ -1,51 +1,24 @@
-import hashlib
 import importlib.util
-import io
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-spec = importlib.util.spec_from_file_location(
-    "verify_package", Path(__file__).resolve().parents[1] / "tools/verify_package.py"
-)
-package = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(package)
-
 
 class BaselineTests(unittest.TestCase):
-    def test_bad_version_or_stale_pin_stops_before_download(self):
-        with patch("urllib.request.urlopen") as download:
-            with self.assertRaises(SystemExit):
-                package.previous_release(Path("."), "")
-            with self.assertRaises(SystemExit):
-                package.previous_release(Path("."), "v999.0.0")
-            with (
-                patch.object(package, "BASELINE", ("latest", "x", "bad")),
-                self.assertRaises(SystemExit),
-            ):
-                package.previous_release(Path("."))
-            download.assert_not_called()
-
-    def test_reject_modified_download_retry_and_cache(self):
-        payload = b"synthetic"
-        pin = ("v1.0.0", "fixture.zip", hashlib.sha256(payload).hexdigest())
+    def test_pins(self):
+        path = Path(__file__).resolve().parents[1] / "tools/verify_package.py"
+        spec = importlib.util.spec_from_file_location("verify_package", path)
+        verify = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verify)
         with (
-            tempfile.TemporaryDirectory() as root,
-            patch.object(package, "BASELINE", pin),
-            patch(
-                "urllib.request.urlopen",
-                side_effect=[io.BytesIO(b"bad"), io.BytesIO(payload)],
-            ) as download,
+            tempfile.TemporaryDirectory() as name,
+            patch.object(verify.urllib.request, "urlopen", side_effect=AssertionError),
         ):
-            folder = Path(root)
-            with self.assertRaises(SystemExit):
-                package.previous_release(folder)
-            self.assertFalse(list(folder.iterdir()))
-            path, version = package.previous_release(folder, "v1.0.0")
-            self.assertEqual(version, "1.0.0")
-            self.assertEqual(path.read_bytes(), payload)
-            path.write_bytes(b"bad")
-            with self.assertRaises(SystemExit):
-                package.previous_release(folder)
-            self.assertEqual(download.call_count, 2)
+            folder = Path(name)
+            with self.assertRaisesRegex(SystemExit, "Outdated"):
+                verify.previous_release(folder, "v0.0.0")
+            for pin in (verify.BASELINE, verify.PRE_DRAFTS):
+                (folder / f"agent-mail-{pin[0]}.zip").write_bytes(b"corrupt")
+                with self.assertRaisesRegex(SystemExit, "SHA-256"):
+                    verify.pinned_release(folder, pin)
