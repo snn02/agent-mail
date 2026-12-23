@@ -93,6 +93,13 @@ class CheckDrafts(unittest.TestCase):
         self.prepare()
         self.password.side_effect = Problem("private", 3)
         self.probe(3, "credential")
+        for err in (
+            OSError("private"),
+            UnicodeDecodeError("utf-16-le", b"x", 0, 1, "private"),
+        ):
+            self.password.side_effect = err
+            self.probe(3, "credential")
+        self.session.login.assert_not_called()
         self.password.side_effect = None
         self.session.login.side_effect = imaplib.IMAP4.error("private")
         self.probe(4, "login")
@@ -112,6 +119,8 @@ class CheckDrafts(unittest.TestCase):
         self.prepare()
         self.session.select.return_value = "NO", [b"private"]
         self.probe(4, "unavailable")
+        self.session.select.return_value = "OK", [None]
+        self.probe(4, "protocol")
         self.session.select.return_value = "OK", [b"bad"]
         self.probe(4, "protocol")
         self.prepare()

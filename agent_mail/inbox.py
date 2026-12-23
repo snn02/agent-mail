@@ -199,11 +199,15 @@ def open_imap(profile):
     )
 
 
-def authenticate(client, profile):
+def authenticate(client, profile, *, credential_error=None):
     user = profile["account"]
-    checked(
-        client.login(user, password_from_windows(credential_for(profile, "imap"), user))
-    )
+    try:
+        secret = password_from_windows(credential_for(profile, "imap"), user)
+    except (Problem, OSError, UnicodeError):
+        if credential_error is not None:
+            raise credential_error from None
+        raise
+    checked(client.login(user, secret))
 
 
 @contextmanager

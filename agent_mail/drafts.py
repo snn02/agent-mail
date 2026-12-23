@@ -347,12 +347,13 @@ def check_folder(client, name):
         verify_role(name, data)
     except Problem:
         raise CheckError("unverified") from None
-    try:
-        count = select_readonly(client, name)
-    except Problem:
-        raise CheckError("unavailable") from None
+    status, count = select_readonly(client, name)
+    if status == "NO":
+        raise CheckError("unavailable")
     if (
-        len(count) != 1
+        status != "OK"
+        or not isinstance(count, list)
+        or len(count) != 1
         or not isinstance(count[0], bytes)
         or not re.fullmatch(rb"0|[1-9][0-9]{0,9}", count[0])
         or int(count[0]) > MAX_UID
@@ -372,13 +373,15 @@ def check(name):
             raise CheckError("forbidden")
         with open_imap(profile) as client:
             try:
-                authenticate(client, profile)
+                authenticate(client, profile, credential_error=CheckError("credential"))
             except imaplib.IMAP4.abort:
                 raise
             except imaplib.IMAP4.error:
                 raise CheckError("login") from None
-            except Problem as exc:
-                raise CheckError("credential" if exc.code == 3 else "login") from None
+            except CheckError:
+                raise
+            except Problem:
+                raise CheckError("login") from None
             check_folder(client, profile["policy"]["draft_folder"])
         return {
             "connected": True,
