@@ -108,3 +108,15 @@ class HistoryCLI(unittest.TestCase):
             self.call("folders", expected=2)
         self.password.assert_not_called()
         self.imap.assert_not_called()
+
+    def test_disconnect(self):
+        self.use_profile(
+            policy={"allow_history": True, "allowed_read_folders": ["INBOX", "Other"]}
+        )
+        self.session.select.side_effect = OSError("private")
+        self.call("folders", expected=4)
+        self.session.select.side_effect = [("OK", [b"1"]), OSError("private")]
+        out = self.call("folders", expected=6)
+        self.assertEqual(out["folders"], [{"name": "INBOX", "folder": "INBOX"}])
+        self.assertTrue(out["errors"])
+        self.assertNotIn("private", str(out))

@@ -117,7 +117,11 @@ def run(args):
             result["history"] = can_history(profile)
         emit(result)
     elif cmd == "folders":
-        emit(history.folders(profile))
+        output = history.folders(profile)
+        emit(output)
+        if output["errors"]:
+            emit({"error": "Частичный результат. Проверьте errors в JSON."}, True)
+            return 6
     elif cmd == "send":
         if args.confirm:
             require(can_send(profile), "Отправка недоступна для профиля.")

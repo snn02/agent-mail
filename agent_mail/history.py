@@ -1,6 +1,8 @@
 """Bounded read-only history. References are locators, never authorizations."""
 
 import base64
+import imaplib
+from contextlib import contextmanager
 import unicodedata
 from .inbox import mailbox
 import hashlib
@@ -119,14 +121,26 @@ def authorized_folders(profile):
     return titles
 
 
+@contextmanager
+def session(profile, out, key="messages"):
+    try:
+        with mailbox(profile) as client:
+            yield client
+    except (OSError, imaplib.IMAP4.error, Problem):
+        if not out[key]:
+            raise
+        out["errors"].append("Не все данные получены. Повторите запрос.")
+
+
 def folders(profile):
     titles = authorized_folders(profile)
     result = []
-    with mailbox(profile) as client:
+    out = {"folders": result, "errors": []}
+    with session(profile, out, "folders") as client:
         for name, title in titles.items():
             status, _ = client.select(f'"{name}"', readonly=True)
             if status == "OK":
                 result.append({"folder": name, "name": title})
             elif status != "NO":
                 raise Problem("Ошибка проверки папок.", 4)
-    return {"folders": result}
+    return out
