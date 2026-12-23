@@ -32,7 +32,19 @@ if ($LASTEXITCODE) {throw 'Startup failed'}
 if ($LASTEXITCODE) {throw 'Help failed'}
 $filename = 'agent-mail-windows-x64.zip'
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, "$PWD/dist/$filename.tmp.zip")
+$previous = 'build/agent-mail-v1.1.0.zip'
+if (!(Test-Path -LiteralPath $previous)) {
+    Invoke-WebRequest 'https://github.com/snn02/agent-mail/releases/download/v1.1.0/agent-mail-windows-x64.zip' -OutFile $previous
+}
+if ((Get-FileHash $previous).Hash -ne 'e7457c6076284b9454ff26861e26c5b8d99245ee8e345cc5c333a800c098c177') {
+    throw 'Unexpected v1.1.0 SHA-256'
+}
+& $python -I -B "$PSScriptRoot/verify_package.py" "$PWD/dist/$filename.tmp.zip" $cache $previous
+if ($LASTEXITCODE) {throw 'Package verification failed'}
 & "$PSScriptRoot/test-skill.ps1" -Package "$PWD/dist/$filename.tmp.zip"
 Move-Item -Force -LiteralPath "dist/$filename.tmp.zip" -Destination "dist/$filename"
 $hash = (Get-FileHash "dist/$filename" -Algorithm SHA256).Hash.ToLowerInvariant()
 "$hash  $filename" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+
+
+Write-Output "SHA-256 $hash  $filename"
