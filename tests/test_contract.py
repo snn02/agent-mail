@@ -397,3 +397,61 @@ class ContractTest(unittest.TestCase):
         batch = self.call("read")
         self.assertTrue(batch["more"])
         self.assertEqual([x["uid"] for x in batch["messages"]], ["7"])
+
+    def test_doctor_is_offline_and_minimal(self):
+        for profile, mode, read, raw, send in (
+            ({}, "full", True, True, True),
+            ({"smtp": None}, "read-only", True, True, False),
+            ({"imap": None}, "full", False, False, True),
+            ({"mode": "read-only"}, "read-only", True, False, False),
+            ({"mode": "full", "smtp": None}, "full", True, False, False),
+            ({"policy": {"allow_raw_messages": True}}, "read-only", True, True, False),
+            (
+                {"mode": "full", "policy": {"allowed_read_folders": ["Team"]}},
+                "full",
+                True,
+                False,
+                True,
+            ),
+        ):
+            with self.subTest(profile=profile):
+                self.use_profile(**profile)
+                self.assertEqual(
+                    self.call("doctor"),
+                    {
+                        "mode": mode,
+                        "read": read,
+                        "raw": raw,
+                        "draft_local": True,
+                        "send": send,
+                        "server_checked": False,
+                    },
+                )
+        self.path.unlink()
+        self.call("doctor", expected=2)
+        self.use_profile(mode="hidden-test-value")
+        self.call("doctor", expected=2)
+        self.use_profile(policy={"allow_raw_messages": 1})
+        self.call("doctor", expected=2)
+        self.imap.assert_not_called()
+        self.smtp.assert_not_called()
+        self.password.assert_not_called()
+        self.send_password.assert_not_called()
+        self.assertFalse((self.path.parents[1] / "receipts.sqlite3").exists())
+
+    def test_doctor_matches_execution(self):
+        for mode, allow in (("read-only", False), ("full", True)):
+            self.use_profile(mode=mode, policy={"allow_raw_messages": allow})
+            info = self.call("doctor")
+            self.smtp.return_value.__enter__.return_value.send_message.return_value = {}
+            self.call(
+                "send",
+                "--draft",
+                "-",
+                "--confirm",
+                data=DRAFT,
+                expected=0 if info["send"] else 2,
+            )
+            self.call("read", "--raw", expected=0 if info["raw"] else 2)
+        self.smtp.assert_called_once()
+        self.imap.assert_called_once()

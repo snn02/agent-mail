@@ -95,6 +95,17 @@ def can_send(profile):
     return effective_mode(profile) == "full" and "smtp" in profile
 
 
+def capabilities(profile):
+    return {
+        "mode": effective_mode(profile),
+        "read": "imap" in profile,
+        "raw": can_raw(profile),
+        "draft_local": True,
+        "send": can_send(profile),
+        "server_checked": False,
+    }
+
+
 def credential_for(profile, protocol):
     if "credential_targets" in profile:
         return profile["credential_targets"][protocol]

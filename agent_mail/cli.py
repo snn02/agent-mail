@@ -16,6 +16,7 @@ from .settings import (
     Problem,
     can_raw,
     can_send,
+    capabilities,
 )
 
 
@@ -36,6 +37,7 @@ def parse(argv):
     cli.add_argument("--version", action="version", version="%(prog)s " + VERSION)
     sub = cli.add_subparsers(dest="command", required=True)
     for name, description in [
+        ("doctor", "Показать локальные возможности профиля без сети и чтения пароля"),
         ("check", "Проверить вход по IMAP"),
         ("preview", "Показать заголовки новых непрочитанных писем"),
         ("read", "Получить новые непрочитанные письма"),
@@ -100,8 +102,10 @@ def run(args):
             result = remember(db, data["receipts"])
         emit(result)
         return 0
-    profile = account(args.account, None if cmd == "send" else "imap")
-    if cmd == "send":
+    profile = account(args.account, None if cmd in ("send", "doctor") else "imap")
+    if cmd == "doctor":
+        emit(capabilities(profile))
+    elif cmd == "send":
         if args.confirm:
             require(can_send(profile), "Отправка недоступна для профиля.")
         emit(send(profile, read_json(args.draft), args.confirm))
