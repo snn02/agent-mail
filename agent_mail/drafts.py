@@ -1,9 +1,15 @@
 """Server-side reply drafts, separate from SMTP and queue receipts."""
 
 import re
-from .history import examine, expect
-from .inbox import checked
-from .settings import can_draft, require
+import hashlib
+import json
+from email.parser import BytesParser
+from email.message import EmailMessage
+from email.policy import SMTP
+from email.utils import formatdate
+from .history import selected, ID_PATTERN, authorized_folders, resolve, examine, expect
+from .inbox import mailbox, MONTHS, checked
+from .settings import read_json, address, line, Problem, can_draft, require
 
 
 def destination(client, profile):
@@ -32,3 +38,165 @@ def destination(client, profile):
         }
     )
     return examine(client, name)
+
+
+MAX_TEXT = 64 * 1024
+
+
+def fingerprint(value):
+    return hashlib.sha256(
+        json.dumps(value, default=str, sort_keys=True).encode()
+    ).hexdigest()
+
+
+def validate_key(data):
+    require(
+        isinstance(data.get("key"), str) and re.fullmatch("[0-9a-f]{32}", data["key"]),
+        "Нужен ключ операции из 32 шестнадцатеричных цифр.",
+    )
+
+
+def request(profile, name, path, create=False):
+    require(can_draft(profile), "Запись черновика запрещена профилем.")
+    authorized_folders(profile)
+    data = read_json(path)
+    required = {"id", "key", "to", "subject", "body"}
+    if create:
+        required.add("confirmation")
+        require(
+            isinstance(data.get("confirmation"), str)
+            and re.fullmatch("[a-f0-9]{64}", data["confirmation"])
+        )
+    require(set(data) == required)
+    validate_key(data)
+    address(data["to"])
+    text = data["body"]
+    require(
+        line(data["subject"])
+        and data["subject"] == data["subject"].strip()
+        and isinstance(text, str)
+        and text.strip()
+        and "\x00" not in text
+    )
+    try:
+        probe = EmailMessage(policy=SMTP)
+        probe["Subject"] = data["subject"]
+        encoded = probe.as_bytes(policy=SMTP.clone(max_line_length=998))
+        require(
+            str(BytesParser(policy=SMTP).parsebytes(encoded)["Subject"])
+            == data["subject"]
+        )
+        require(len(text.encode()) <= MAX_TEXT, "Текст превышает 64 КиБ.")
+    except (UnicodeError, ValueError, LookupError):
+        raise Problem("Некорректный текст.") from None
+    return data, resolve(profile, name, data["id"])
+
+
+def identifiers(header, field):
+    values = [v for k, v in header.raw_items() if k.lower() == field]
+    if not values:
+        return []
+    require(len(values) == 1)
+    items = values[0].split()
+    require(0 < len(items) <= 50 and len(set(items)) == len(items))
+    for item in items:
+        require(ID_PATTERN.fullmatch(item))
+        left, right = item[1:-1].split("@")
+        require(
+            all(left.split("."))
+            and all(x and x[0] != "-" and x[-1] != "-" for x in right.split("."))
+        )
+    return items
+
+
+def prepare(client, profile, name, data, parts):
+    _, _, uid, since, before = parts
+    row, head = selected(client, profile, name, parts)
+    parents = identifiers(head, "message-id")
+    require(len(parents) == 1, "Нет однозначного Message-ID.")
+    parent = parents[0]
+    refs = identifiers(head, "references")
+    prior = identifiers(head, "in-reply-to")
+    if not refs and len(prior) == 1:
+        refs = prior
+    require(parent not in refs and parent not in prior)
+    # Strictly bounded syntax before quoting. Search the same folder and period.
+    unique = checked(
+        client.uid(
+            "search",
+            None,
+            "UNDELETED",
+            "SINCE",
+            imap_day(since),
+            "BEFORE",
+            imap_day(before),
+            "HEADER",
+            "Message-ID",
+            f'"{parent}"',
+        )
+    )
+    require(
+        unique == [str(uid).encode()],
+        "Не удалось однозначно определить исходное письмо.",
+    )
+    validity = destination(client, profile)
+    proof = fingerprint(
+        [
+            name,
+            profile,
+            validity,
+            [(k, v) for k, v in head.raw_items()],
+            {k: v for k, v in data.items() if k != "confirmation"},
+        ]
+    )
+    return {
+        "confirmation": proof,
+        "validity": validity,
+        "parent": parent,
+        "references": " ".join([*refs, parent]),
+        "source": {
+            "folder": row["folder"],
+            "from": row["from"],
+            "subject": row["subject"],
+        },
+    }
+
+
+def imap_day(day):
+    return f"{day.day:02}-{MONTHS[day.month - 1]}-{day.year:04}"
+
+
+def message_id(profile, nonce):
+    return f"<{nonce}@{profile['account'].split('@')[1]}>"
+
+
+def render(profile, data, prepared, nonce):
+    msg = EmailMessage(policy=SMTP)
+    msg["From"] = profile["account"]
+    msg["To"] = data["to"]
+    msg["Date"] = formatdate(usegmt=True)
+    msg["Subject"] = data["subject"]
+    msg["Message-ID"] = message_id(profile, nonce)
+    msg["In-Reply-To"] = prepared["parent"]
+    msg["References"] = prepared["references"]
+    msg.set_content(data["body"], charset="utf-8", cte="base64")
+    raw = msg.as_bytes(policy=SMTP.clone(max_line_length=998))
+    require(
+        len(raw) <= 128 * 1024 and all(len(line) <= 998 for line in raw.split(b"\r\n"))
+    )
+    return raw
+
+
+def preview(profile, name, path):
+    data, parts = request(profile, name, path)
+    with mailbox(profile) as client:
+        prepared = prepare(client, profile, name, data, parts)
+    render(profile, data, prepared, "0" * 32)
+    return {
+        **data,
+        "from": profile["account"],
+        "folder": profile["policy"]["draft_folder"],
+        "source": prepared["source"],
+        "confirmation": prepared["confirmation"],
+        "saved": False,
+    }

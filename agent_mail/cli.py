@@ -5,7 +5,7 @@ import smtplib
 import sqlite3
 import sys
 
-from . import VERSION, history
+from . import VERSION, history, drafts
 from .delivery import send
 from .inbox import journal, receive, remember
 from .settings import (
@@ -39,6 +39,7 @@ def parse(argv):
     cli.add_argument("--version", action="version", version="%(prog)s " + VERSION)
     sub = cli.add_subparsers(dest="command", required=True)
     for name, description in [
+        ("draft", "Проверить ответ в цепочке через IMAP без отправки"),
         ("doctor", "Показать локальные возможности профиля без сети и чтения пароля"),
         ("search", "Искать письма в истории в пределах политики"),
         ("get", "Прочитать текст письма из истории по id без изменения флагов"),
@@ -57,6 +58,17 @@ def parse(argv):
         if name != "ack":
             p.add_argument(
                 "--account", required=True, help="имя профиля из LocalAppData"
+            )
+        if name == "draft":
+            p.add_argument(
+                "action",
+                choices=("preview",),
+                help="preview проверяет ответ без записи",
+            )
+            p.add_argument(
+                "--input",
+                required=True,
+                help="JSON с key, id, to, subject и body или - для stdin",
             )
         if name == "doctor":
             p.add_argument(
@@ -137,6 +149,8 @@ def run(args):
         if args.history:
             result["history"] = can_history(profile)
         emit(result)
+    elif cmd == "draft":
+        emit(drafts.preview(profile, args.account, args.input))
     elif cmd == "get":
         emit(history.get(profile, args.account, args.id))
     elif cmd in ("folders", "search", "thread"):
