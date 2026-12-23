@@ -507,7 +507,7 @@ def thread(profile, name, value):
                 try:
                     _, header = metadata(client, profile, name, parts)
                 except Skipped:
-                    out["truncated"] = True
+                    # No indication of unrelated messages outside policy.
                     continue
                 nodes.append((parts, *links(header)))
         for index in connected(nodes):

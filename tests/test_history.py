@@ -444,3 +444,27 @@ class HistoryCLI(unittest.TestCase):
         out = self.chain(key, 6)
         self.assertEqual(len(out["messages"]), 1)
         self.assertNotIn("private", str(out))
+
+    def test_ineligible_neighbor_is_invisible(self):
+        self.fake(
+            {1: self.message("test", extra={"Message-ID": "<a@example.org>"})},
+            max_message_bytes=600,
+        )
+        key = self.latest()
+        original = self.chain(key)
+        self.items[2] = self.message("unrelated", "x" * 700)
+        self.high = 2
+        self.assertEqual(self.chain(key), original)
+        self.assertEqual(self.bodies, [1, 1])
+        self.assertEqual(set(self.examined), {'"INBOX"'})
+
+    def test_thread_total_bytes(self):
+        data = {}
+        for i in range(1, 4):
+            header = f"Message-ID: <{i}@example.org>\r\nReferences: <1@example.org>\r\n\r\n".encode()
+            data[i] = header + b"x" * 1500000
+        self.fake(data)
+        out = self.chain(self.latest())
+        self.assertTrue(out["truncated"])
+        self.assertEqual(len(self.bodies), 2)
+        self.assertNotIn(3, self.bodies[1:])
