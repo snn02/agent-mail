@@ -1,0 +1,16 @@
+# Изменения
+
+## В подготовке — 1.2.0
+
+- [#2](https://github.com/snn02/agent-mail/issues/2), [#3](https://github.com/snn02/agent-mail/issues/3), [#4](https://github.com/snn02/agent-mail/issues/4) — формы задач и PR, закрытый канал для сообщений об уязвимостях, карта компонентов и история архитектурных решений.
+- [#5](https://github.com/snn02/agent-mail/issues/5), [#6](https://github.com/snn02/agent-mail/issues/6), [#7](https://github.com/snn02/agent-mail/issues/7) — автономные проверки контракта, Windows CI, контроль состава ZIP, профиля и журнала при обновлении и возврате.
+- [#8](https://github.com/snn02/agent-mail/issues/8), [#9](https://github.com/snn02/agent-mail/issues/9), [#10](https://github.com/snn02/agent-mail/issues/10) — защита main, регламент выпуска и приёмка кандидата.
+- Почтовые команды, форматы JSON и кодов завершения, настройки, журнал и необязательный навык совместимы с 1.1.0. Новых почтовых разрешений нет. Поддерживается Windows x64.
+
+## [1.1.0](https://github.com/snn02/agent-mail/releases/tag/v1.1.0)
+
+Добавлен необязательный навык agent-mail с установкой для нескольких агентных сред.
+
+## [1.0.0](https://github.com/snn02/agent-mail/releases/tag/v1.0.0)
+
+Первый выпуск клиента IMAP и SMTP для Windows x64.
