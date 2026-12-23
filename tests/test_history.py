@@ -343,3 +343,23 @@ class HistoryCLI(unittest.TestCase):
             self.assertNotIn("private", str(row))
         self.items[1] = b"Content-Type: text/plain; charset=unknown-test\r\n\r\nprivate"
         self.get(key, 4)
+
+    def test_bad_mime_and_neighbor_attachment(self):
+        self.fake({1: self.message("test")})
+        key = self.latest()
+        for header in (
+            b"Content-Type: multipart; boundary=z",
+            b"Content-Disposition: ;filename=x",
+            b"Content-Type: text/plain\r\nContent-Type: multipart/mixed",
+            b"Content-Transfer-Encoding: unknown",
+            b"Content-Transfer-Encoding: 7bit\r\nContent-Transfer-Encoding: 8bit",
+        ):
+            self.items[1] = header + b"\r\n\r\n--z\r\n\r\nPRIVATE-ATTACHMENT\r\n--z--"
+            self.get(key, 4)
+        self.items[1] = (
+            b"Content-Type: multipart/mixed; boundary=z\r\n\r\n--z\r\nContent-Type: text/plain\r\n\r\ntext"
+            b"\r\n--z\r\nContent-Disposition: attachment; filename=x\r\nContent-Type: text/plain\r\n\r\nPRIVATE-ATTACHMENT\r\n--z--\r\n"
+        )
+        row = self.get(key)["message"]
+        self.assertEqual(row["body"], "text")
+        self.assertNotIn("PRIVATE-ATTACHMENT", str(row))

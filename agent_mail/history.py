@@ -371,11 +371,16 @@ def plain(part, depth=0):
     """Only the main text/plain branch, never adjacent files or forwarded mail."""
     if depth > 16 or part.defects:
         raise ValueError
-    if (
-        part.get_filename() is not None
-        or part.get_content_disposition() not in (None, "inline")
-        or len(part.get_all("Content-Disposition", [])) > 1
-        or len(part.get_all("Content-Type", [])) > 1
+    for field in ("Content-Disposition", "Content-Type", "Content-Transfer-Encoding"):
+        values = part.get_all(field, [])
+        if len(values) > 1 or (values and values[0].defects):
+            raise ValueError
+    encoding = str(part.get("Content-Transfer-Encoding", "7bit")).strip().lower()
+    if encoding not in ("7bit", "8bit", "binary", "base64", "quoted-printable"):
+        raise ValueError
+    if part.get_filename() is not None or part.get_content_disposition() not in (
+        None,
+        "inline",
     ):
         return None
     content = part.get_content_type()
