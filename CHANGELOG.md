@@ -1,6 +1,8 @@
 # Изменения
 
-## В подготовке — 1.2.0
+## [1.2.0](https://github.com/snn02/agent-mail/releases/tag/v1.2.0) — 23 декабря 2026 года
+
+[Проверка поставки и ретроспектива](docs/releases/v1.2.0.md)
 
 - [#2](https://github.com/snn02/agent-mail/issues/2), [#3](https://github.com/snn02/agent-mail/issues/3), [#4](https://github.com/snn02/agent-mail/issues/4) — формы задач и PR, закрытый канал для сообщений об уязвимостях, карта компонентов и история архитектурных решений.
 - [#5](https://github.com/snn02/agent-mail/issues/5), [#6](https://github.com/snn02/agent-mail/issues/6), [#7](https://github.com/snn02/agent-mail/issues/7) — автономные проверки контракта, Windows CI, контроль состава ZIP, профиля и журнала при обновлении и возврате.
