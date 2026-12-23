@@ -5,7 +5,7 @@ import smtplib
 import sqlite3
 import sys
 
-from . import VERSION
+from . import VERSION, history
 from .delivery import send
 from .inbox import journal, receive, remember
 from .settings import (
@@ -39,6 +39,7 @@ def parse(argv):
     sub = cli.add_subparsers(dest="command", required=True)
     for name, description in [
         ("doctor", "Показать локальные возможности профиля без сети и чтения пароля"),
+        ("folders", "Проверить доступные папки истории"),
         ("check", "Проверить вход по IMAP"),
         ("preview", "Показать заголовки новых непрочитанных писем"),
         ("read", "Получить новые непрочитанные письма"),
@@ -115,6 +116,8 @@ def run(args):
         if args.history:
             result["history"] = can_history(profile)
         emit(result)
+    elif cmd == "folders":
+        emit(history.folders(profile))
     elif cmd == "send":
         if args.confirm:
             require(can_send(profile), "Отправка недоступна для профиля.")

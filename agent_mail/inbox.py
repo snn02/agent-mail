@@ -192,7 +192,8 @@ def scan(client, profile, config, db, preview=False, raw=False):
     return output
 
 
-def receive(profile, config, db, **flags):
+@contextmanager
+def mailbox(profile):
     endpoint = profile["imap"]
     with imaplib.IMAP4_SSL(
         endpoint["server"], endpoint["port"], timeout=30, ssl_context=tls_context()
@@ -203,6 +204,11 @@ def receive(profile, config, db, **flags):
                 user, password_from_windows(credential_for(profile, "imap"), user)
             )
         )
+        yield client
+
+
+def receive(profile, config, db, **flags):
+    with mailbox(profile) as client:
         if config is None:
             return {"connected": True}
         return scan(client, profile, config, db, **flags)
