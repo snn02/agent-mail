@@ -102,7 +102,8 @@ def exercise(base, package, previous, old_version, pwsh):
     home = base / "agent-mail"
     profile = home / "accounts" / "test.json"
     profile.parent.mkdir(parents=True)
-    profile.write_bytes(Path("examples/account.json").read_bytes())
+    expected_profile = Path("examples/account.json").read_bytes()
+    profile.write_bytes(expected_profile)
     db = home / "receipts.sqlite3"
     env = dict(os.environ, LOCALAPPDATA=str(base))
     token = "b" * 64
@@ -132,7 +133,7 @@ def exercise(base, package, previous, old_version, pwsh):
             "Invalid preview",
         )
         require(
-            profile.read_bytes() == Path("examples/account.json").read_bytes(),
+            profile.read_bytes() == expected_profile,
             "Profile changed",
         )
         return folder
@@ -167,6 +168,8 @@ def exercise(base, package, previous, old_version, pwsh):
     require(not db.exists(), "Preview modified state")
     active.rename(home / "clean")
     install(previous)
+    expected_profile = (active / "examples/account.json").read_bytes()
+    profile.write_bytes(expected_profile)
     confirm(check(old_version))
     skill = base / ".agents/skills/agent-mail"
     source = active / "skills/agent-mail"
@@ -209,7 +212,7 @@ def exercise(base, package, previous, old_version, pwsh):
         confirm(folder)
         require(db.read_bytes() == saved, "Duplicate receipt changed journal")
         require(
-            profile.read_bytes() == Path("examples/account.json").read_bytes(),
+            profile.read_bytes() == expected_profile,
             "Profile changed",
         )
         if backup.exists():

@@ -1,6 +1,15 @@
 {
   "account": "agent@example.com",
+  "mode": "read-only",
   "credential_target": "agent-example",
-  "imap": {"server": "imap.example.com", "port": 993},
-  "smtp": {"server": "smtp.example.com", "port": 465}
+  "imap": {
+    "server": "imap.example.com",
+    "port": 993
+  },
+  "policy": {
+    "allowed_read_folders": [
+      "INBOX"
+    ],
+    "allow_raw_messages": false
+  }
 }
