@@ -495,3 +495,27 @@ class ContractTest(unittest.TestCase):
         self.smtp.assert_not_called()
         self.imap.assert_not_called()
         self.assertFalse((self.path.parents[1] / "receipts.sqlite3").exists())
+
+    def test_explicit_history_access(self):
+        for changes, enabled in (
+            ({}, False),
+            ({"mode": "full"}, False),
+            ({"policy": {}}, False),
+            ({"policy": {"allow_history": True}}, True),
+            ({"imap": None, "policy": {"allow_history": True}}, False),
+        ):
+            self.use_profile(**changes)
+            self.assertEqual(
+                self.call("doctor", "--history"),
+                {**self.call("doctor"), "history": enabled},
+            )
+        for invalid in (1, "yes", [], None):
+            self.use_profile(policy={"allow_history": invalid})
+            self.call("doctor", "--history", expected=2)
+        self.use_profile(
+            policy={"allow_history": True, "allowed_read_folders": list("ABCDEFGHI")}
+        )
+        self.call("doctor", expected=2)
+        self.password.assert_not_called()
+        self.imap.assert_not_called()
+        self.assertFalse((self.path.parents[1] / "receipts.sqlite3").exists())

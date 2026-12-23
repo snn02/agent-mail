@@ -15,6 +15,7 @@ from .settings import (
     require,
     Problem,
     can_raw,
+    can_history,
     can_send,
     capabilities,
 )
@@ -51,6 +52,12 @@ def parse(argv):
         if name != "ack":
             p.add_argument(
                 "--account", required=True, help="имя профиля из LocalAppData"
+            )
+        if name == "doctor":
+            p.add_argument(
+                "--history",
+                action="store_true",
+                help="добавить доступ к истории в диагностику",
             )
         if name in ("preview", "read"):
             p.add_argument("--config", help="файл JSON с фильтрами или - для stdin")
@@ -104,7 +111,10 @@ def run(args):
         return 0
     profile = account(args.account, None if cmd in ("send", "doctor") else "imap")
     if cmd == "doctor":
-        emit(capabilities(profile))
+        result = capabilities(profile)
+        if args.history:
+            result["history"] = can_history(profile)
+        emit(result)
     elif cmd == "send":
         if args.confirm:
             require(can_send(profile), "Отправка недоступна для профиля.")
