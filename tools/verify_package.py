@@ -21,9 +21,9 @@ def require(condition, reason):
 
 
 BASELINE = (
-    "v1.3.0",
+    "v1.4.0",
     "agent-mail-windows-x64.zip",
-    "a0bebe54a5f9acb9e6c2e556e61bd4cadd9c2ac70a23d025f68b8788b7be70bc",
+    "bb1b407c38aa6b4ff4a7b26d0bf2947c93ecaef576ad83ffc33780241dc44b22",
 )
 
 
@@ -115,6 +115,11 @@ def exercise(base, package, previous, old_version, pwsh):
         }
     ).encode()
     legacy.write_bytes(legacy_bytes)
+    archive_profile = profile.with_name("history.json")
+    archive_data = json.loads(expected_profile)
+    archive_data["policy"]["allow_history"] = True
+    archive_bytes = json.dumps(archive_data).encode()
+    archive_profile.write_bytes(archive_bytes)
     db = home / "receipts.sqlite3"
     env = dict(os.environ, LOCALAPPDATA=str(base))
     token = "b" * 64
@@ -150,6 +155,7 @@ def exercise(base, package, previous, old_version, pwsh):
         require(legacy.read_bytes() == legacy_bytes, "Legacy profile changed")
         for name, mode, raw, send in (
             ("test", "read-only", False, False),
+            ("history", "read-only", False, False),
             ("legacy", "full", True, True),
         ):
             info = json.loads(run(folder, "doctor", "--account", name))
@@ -165,6 +171,14 @@ def exercise(base, package, previous, old_version, pwsh):
                 },
                 "Profile permissions changed",
             )
+            require(
+                json.loads(run(folder, "doctor", "--account", name, "--history"))
+                == {**info, "history": name == "history"},
+                "History permissions changed",
+            )
+        require(
+            archive_profile.read_bytes() == archive_bytes, "History profile changed"
+        )
         return folder
 
     def confirm(folder):
