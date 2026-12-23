@@ -21,9 +21,9 @@ def require(condition, reason):
 
 
 BASELINE = (
-    "v1.2.0",
+    "v1.3.0",
     "agent-mail-windows-x64.zip",
-    "68a61530070891ceb539a9d2402575b70383fce5ffc6daf690747b6d54dcbd78",
+    "a0bebe54a5f9acb9e6c2e556e61bd4cadd9c2ac70a23d025f68b8788b7be70bc",
 )
 
 
@@ -104,6 +104,16 @@ def exercise(base, package, previous, old_version, pwsh):
     profile.parent.mkdir(parents=True)
     expected_profile = Path("examples/account.json").read_bytes()
     profile.write_bytes(expected_profile)
+    legacy = profile.with_name("legacy.json")
+    legacy_bytes = json.dumps(
+        {
+            "account": "agent@example.com",
+            "credential_target": "agent-example",
+            "imap": {"server": "imap.example.com", "port": 993},
+            "smtp": {"server": "smtp.example.com", "port": 465},
+        }
+    ).encode()
+    legacy.write_bytes(legacy_bytes)
     db = home / "receipts.sqlite3"
     env = dict(os.environ, LOCALAPPDATA=str(base))
     token = "b" * 64
@@ -136,6 +146,24 @@ def exercise(base, package, previous, old_version, pwsh):
             profile.read_bytes() == expected_profile,
             "Profile changed",
         )
+        require(legacy.read_bytes() == legacy_bytes, "Legacy profile changed")
+        for name, mode, raw, send in (
+            ("test", "read-only", False, False),
+            ("legacy", "full", True, True),
+        ):
+            info = json.loads(run(folder, "doctor", "--account", name))
+            require(
+                info
+                == {
+                    "mode": mode,
+                    "read": True,
+                    "raw": raw,
+                    "draft_local": True,
+                    "send": send,
+                    "server_checked": False,
+                },
+                "Profile permissions changed",
+            )
         return folder
 
     def confirm(folder):
@@ -165,19 +193,6 @@ def exercise(base, package, previous, old_version, pwsh):
     backup = home / "backup"
     install(package)
     check(version)
-    info = json.loads(run(active, "doctor", "--account", "test"))
-    require(
-        info
-        == {
-            "mode": "read-only",
-            "read": True,
-            "raw": False,
-            "draft_local": True,
-            "send": False,
-            "server_checked": False,
-        },
-        "Packaged example should restrict access",
-    )
     require(not db.exists(), "Preview modified state")
     active.rename(home / "clean")
     install(previous)
@@ -231,6 +246,8 @@ def exercise(base, package, previous, old_version, pwsh):
         if backup.exists():
             active.rename(home / "candidate")
             backup.rename(active)
+    verify_skill()
+    require(legacy.read_bytes() == legacy_bytes, "Legacy profile changed")
     print(
         f"Clean install, preview, update {old_version} -> {version}, rollback, previous skill and state passed"
     )
