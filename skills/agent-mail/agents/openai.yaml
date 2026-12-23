@@ -1,4 +1,4 @@
 interface:
   display_name: "Почта · agent-mail"
-  short_description: "Поиск, чтение и отправка почты в Windows"
+  short_description: "Поиск и сводка переписки, чтение и отправка почты в Windows"
   default_prompt: "Используй $agent-mail и покажи заголовки новых непрочитанных писем за сегодня."
