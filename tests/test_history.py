@@ -60,6 +60,18 @@ class HistoryCLI(unittest.TestCase):
     use_profile = test_contract.ContractTest.use_profile
     call = test_contract.ContractTest.call
 
+    def tearDown(self):
+        # Detect writes even if the caller ignores the mock's result or catches errors.
+        for method, args, kwargs in self.session.method_calls:
+            self.assertIn(method, {"login", "select", "response", "uid"})
+            if method == "select":
+                self.assertIs(kwargs.get("readonly"), True)
+            if method == "uid":
+                self.assertIn(args[0], {"search", "fetch"})
+                if args[0] == "fetch":
+                    self.assertIn("BODY.PEEK[", args[2])
+        self.smtp.assert_not_called()
+
     def test_allowed_folders_only(self):
         title = "Письма"
         encoded = (
@@ -468,3 +480,76 @@ class HistoryCLI(unittest.TestCase):
         self.assertTrue(out["truncated"])
         self.assertEqual(len(self.bodies), 2)
         self.assertNotIn(3, self.bodies[1:])
+
+    def test_history_does_not_consume_queue(self):
+        # Same profile, mailbox, UID, project and journal across both workflows.
+        import unittest.mock as mock
+
+        self.fake({7: self.mail.raw.replace(b"\n", b"\r\n")}, allow_raw_messages=True)
+        self.validity = 100
+        originals = (
+            self.session.select.side_effect,
+            self.session.response.side_effect,
+            self.session.uid.side_effect,
+        )
+
+        def queue():
+            self.session.select.side_effect = self.mail.select
+            self.session.response.side_effect = self.mail.response
+            self.session.uid.side_effect = self.mail.uid
+            return self.call("read", "--raw", "--defer-ack")
+
+        def history():
+            (
+                self.session.select.side_effect,
+                self.session.response.side_effect,
+                self.session.uid.side_effect,
+            ) = originals
+            with mock.patch("agent_mail.cli.journal", side_effect=AssertionError):
+                self.call("folders")
+                key = self.latest()
+                for row in (self.get(key)["message"], self.chain(key)["messages"][0]):
+                    self.assertIn("Проверка", row["body"])
+                    self.assertNotIn("receipt", row)
+                    self.assertNotIn("eml_base64", row)
+
+        batch = queue()
+        db = self.path.parents[1] / "receipts.sqlite3"
+        saved = db.read_bytes()
+        history()
+        self.assertEqual(db.read_bytes(), saved)
+        self.assertEqual(queue(), batch)
+        for _ in range(2):
+            self.assertEqual(
+                self.call(
+                    "ack",
+                    "--input",
+                    "-",
+                    data={"receipts": [batch["messages"][0]["receipt"]]},
+                ),
+                {"acknowledged": 1},
+            )
+        saved = db.read_bytes()
+        history()
+        self.assertEqual(db.read_bytes(), saved)
+        self.assertFalse(queue()["messages"])
+        self.smtp.assert_not_called()
+
+    def test_policy_denials_and_bad_requests(self):
+        for changes in ({}, {"mode": "full"}, {"policy": {"allow_history": False}}):
+            self.use_profile(**changes)
+            for args in (
+                ("folders",),
+                ("search", "--config", "missing.json"),
+                ("get", "--id", "x"),
+                ("thread", "--id", "x"),
+            ):
+                self.call(*args, expected=2)
+        self.use_profile(policy={"allow_history": True})
+        self.call("search", "--config", "-", data=[], expected=2)
+        self.call("get", "--id", "x", "--raw", expected=2)
+        self.call("thread", "--id", "x", "--confirm", expected=2)
+        self.imap.assert_not_called()
+        self.password.assert_not_called()
+        self.smtp.assert_not_called()
+        self.assertFalse((self.path.parents[1] / "receipts.sqlite3").exists())

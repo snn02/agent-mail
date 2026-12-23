@@ -1,5 +1,14 @@
 # Изменения
 
+## В подготовке — 1.4.0
+
+- [#30](https://github.com/snn02/agent-mail/issues/30), [#40](https://github.com/snn02/agent-mail/issues/40), [#41](https://github.com/snn02/agent-mail/issues/41) — отдельное право на историю, doctor --history и проверка разрешённых папок.
+- [#42](https://github.com/snn02/agent-mail/issues/42), [#43](https://github.com/snn02/agent-mail/issues/43), [#44](https://github.com/snn02/agent-mail/issues/44) — ограниченный поиск прочитанных и непрочитанных писем, получение текста и доступного фрагмента цепочки. История не меняет очередь и серверные флаги.
+- [#45](https://github.com/snn02/agent-mail/issues/45) — общий навык для поиска и сводки с указанием границ результата.
+- [#39](https://github.com/snn02/agent-mail/issues/39), [#46](https://github.com/snn02/agent-mail/issues/46) — переход с v1.3.0 и возврат, проверка обоих типов профиля и изоляции истории.
+
+Windows x64. История по умолчанию отключена, включая full. При добавлении policy в прежнюю схему проверьте доступ к SMTP и MIME. Серверные черновики не реализованы. [Контракт и ограничения](docs/history.md).
+
 ## [1.3.0](https://github.com/snn02/agent-mail/releases/tag/v1.3.0) — 23 декабря 2026 года
 
 [Проверка поставки и ретроспектива](docs/releases/v1.3.0.md)
