@@ -165,6 +165,19 @@ def exercise(base, package, previous, old_version, pwsh):
     backup = home / "backup"
     install(package)
     check(version)
+    info = json.loads(run(active, "doctor", "--account", "test"))
+    require(
+        info
+        == {
+            "mode": "read-only",
+            "read": True,
+            "raw": False,
+            "draft_local": True,
+            "send": False,
+            "server_checked": False,
+        },
+        "Packaged example should restrict access",
+    )
     require(not db.exists(), "Preview modified state")
     active.rename(home / "clean")
     install(previous)
