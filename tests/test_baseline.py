@@ -60,3 +60,36 @@ class BaselineTests(unittest.TestCase):
                 (folder / f"agent-mail-{pin[0]}.zip").write_bytes(b"corrupt")
                 with self.assertRaisesRegex(SystemExit, "SHA-256"):
                     package.pinned_release(folder, pin)
+
+    def test_offline_examples(self):
+        root = Path(__file__).resolve().parents[1]
+        script = (root / "tools/test-examples.ps1").read_text(encoding="utf-8")
+        text = (root / "README.md").read_text(encoding="utf-8")
+
+        def verify(value):
+            package.verify_docs(
+                value,
+                {"skills/agent-mail/SKILL.md"},
+                {
+                    "docs/history.md",
+                    "docs/drafts.md",
+                    "docs/ci.md",
+                    "docs/architecture/adr/0005-check-drafts.md",
+                },
+                script,
+            )
+
+        verify(text)
+        for broken in (
+            text.replace("skills/agent-mail/SKILL.md", "missing.md"),
+            text.replace("blob/main/docs/history.md", "blob/main/missing.md"),
+            text.replace("& $mail check", "agent-mail check"),
+            text.replace("& $mail folders", r'& ".\agent-mail.cmd" folders'),
+            text.replace("& $mail folders", '& "agent-mail.cmd" folders'),
+            text.replace("& $mail folders", "./agent-mail.cmd folders"),
+            text.replace("& $mail folders", "& '$PWD/agent-mail.exe' folders"),
+            text.replace("& $mail --version", "& $mail --broken"),
+            text.replace("& $mail folders", r".\agent-mail.cmd folders"),
+        ):
+            with self.assertRaises(SystemExit):
+                verify(broken)

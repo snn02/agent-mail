@@ -109,6 +109,90 @@ def verify(package, runtime):
     print(f"ZIP verified: {len(expected)} files")
 
 
+def verify_docs(readme, members, tracked, script):
+    prefix = "https://github.com/snn02/agent-mail/blob/main/"
+    for link in re.findall(r"\]\(([^)]+)\)", readme):
+        path = link.partition("#")[0]
+        if path.startswith(prefix):
+            require(path[len(prefix) :] in tracked, "Unknown repository link")
+        elif path and not path.startswith("https://"):
+            require(path in members, "Unknown package link")
+    blocks = [
+        b.strip() for b in re.findall(r"^```powershell\n(.*?)^```", readme, re.M | re.S)
+    ]
+    approved = re.findall(
+        r"^# BEGIN EXAMPLE\n(.*?)\n# END EXAMPLE", script, re.M | re.S
+    )
+    require(
+        len(approved) == 3 and all(b in blocks for b in approved),
+        "Offline example changed",
+    )
+    for block in blocks:
+        for line in block.splitlines():
+            if line.strip().startswith("#"):
+                continue
+            if re.match(r"^\s*\$(?:dir|mail)\s*=", line, re.I):
+                require(
+                    line
+                    in (
+                        r'$dir = "$env:LOCALAPPDATA\agent-mail"',
+                        r'$mail = "$dir\bin\agent-mail.cmd"',
+                        r"$mail = Join-Path $env:LOCALAPPDATA 'agent-mail\bin\agent-mail.cmd'",
+                    ),
+                    "Unexpected client path",
+                )
+                continue
+            require(
+                not re.search(
+                    r"""(?i)(?:^|[\s;&|'"\\/])agent-mail(?:\.cmd|\.exe)?(?=[\s;&|'"]|$)""",
+                    line,
+                ),
+                "Untrusted command path",
+            )
+
+
+def check_examples(package, pwsh):
+    script = Path("tools/test-examples.ps1").resolve()
+    tracked = set(
+        subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")
+    )
+    with ZipFile(package) as z:
+        verify_docs(
+            z.read("README.md").decode().replace("\r\n", "\n"),
+            set(z.namelist()),
+            tracked,
+            script.read_text(encoding="utf-8"),
+        )
+    with tempfile.TemporaryDirectory(prefix="Примеры почты ") as tmp:
+        base = Path(tmp).resolve()
+        local = base / "agent-mail-windows-x64.zip"
+        shutil.copyfile(package, local)
+        digest = hashlib.sha256(local.read_bytes()).hexdigest()
+        (base / "SHA256SUMS.txt").write_text(
+            f"{digest}  {local.name}\n", encoding="ascii"
+        )
+        result = subprocess.run(
+            [pwsh, "-NoProfile", "-NonInteractive", "-File", str(script)],
+            env=dict(os.environ, LOCALAPPDATA=str(base)),
+            cwd=base,
+            capture_output=True,
+            timeout=60,
+        )
+        stages = {
+            10: "isolation",
+            11: "installation",
+            12: "version/profile",
+            13: "doctor",
+            14: "preview",
+            15: "state",
+        }
+        require(
+            result.returncode == 0,
+            "Offline example failure: " + stages.get(result.returncode, "PowerShell"),
+        )
+    print("ZIP links and offline PowerShell installation, doctor, preview passed")
+
+
 def exercise(base, package, previous, old_version, pwsh, unsupported):
     version = ast.literal_eval(
         Path("agent_mail/__init__.py").read_text().split("=", 1)[1].strip()
@@ -357,6 +441,7 @@ if __name__ == "__main__":
     parser.add_argument("--pwsh", required=True)
     args = parser.parse_args()
     verify(args.package, args.runtime)
+    check_examples(args.package, args.pwsh)
     previous, old_version = previous_release(Path("build"), args.stable)
     with tempfile.TemporaryDirectory(prefix="Проверка почты ") as temp:
         unsupported, _ = pinned_release(Path("build"), PRE_DRAFTS)
