@@ -3,6 +3,7 @@
 import re
 import hashlib
 import json
+from email.parser import BytesParser
 from email.message import EmailMessage
 from email.policy import SMTP
 from email.utils import formatdate
@@ -78,8 +79,15 @@ def request(profile, name, path, create=False):
         and "\x00" not in text
     )
     try:
+        probe = EmailMessage(policy=SMTP)
+        probe["Subject"] = data["subject"]
+        encoded = probe.as_bytes(policy=SMTP.clone(max_line_length=998))
+        require(
+            str(BytesParser(policy=SMTP).parsebytes(encoded)["Subject"])
+            == data["subject"]
+        )
         require(len(text.encode()) <= MAX_TEXT, "Текст превышает 64 КиБ.")
-    except UnicodeError:
+    except (UnicodeError, ValueError, LookupError):
         raise Problem("Некорректный текст.") from None
     return data, resolve(profile, name, data["id"])
 

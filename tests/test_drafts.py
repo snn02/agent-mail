@@ -183,6 +183,7 @@ class DraftTest(unittest.TestCase):
     def test_validation(self):
         data = self.sample()
         for change in (
+            {"subject": "=?UTF-8?Q?example_subject?="},
             {"subject": "a\nBcc: other@example.org"},
             {"to": "a@example.org,b@example.org"},
             {"body": "a" * 65537},
