@@ -2,6 +2,9 @@
 
 import io
 import unittest
+import json
+from unittest.mock import patch
+from agent_mail import cli
 from email.parser import BytesParser
 import test_create
 import test_protocol
@@ -99,6 +102,18 @@ class VerifyWireTest(unittest.TestCase):
     confirmed = test_create.CreateTest.confirmed
 
     def test_roundtrip(self):
+        with patch.object(cli, "emit", wraps=cli.emit) as emitted:
+            self.roundtrip()
+        self.assertTrue(emitted.called)
+        for call in emitted.call_args_list:
+            output = json.dumps(call.args[0], ensure_ascii=False)
+            self.assertNotIn("sensitive", output)
+            self.assertNotIn("private", output)
+            if "link" in call.args[0] or "error" in call.args[0]:
+                self.assertNotIn("@example", output)
+                self.assertNotIn("Mail text", output)
+
+    def roundtrip(self):
         data = self.sample()
         sessions = []
 
