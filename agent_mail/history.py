@@ -1,6 +1,5 @@
 """Bounded read-only history. References are locators, never authorizations."""
 
-import base64
 from collections import Counter
 import imaplib
 from contextlib import contextmanager
@@ -14,7 +13,7 @@ import json
 import re
 from datetime import date, timedelta
 
-from .settings import Problem, require, can_history, read_json, authorize_read
+from .settings import label, Problem, require, can_history, read_json, authorize_read
 
 MAX_UID = 2**32 - 1
 
@@ -82,35 +81,6 @@ def resolve(profile, name, value, filters=None):
 def check_validity(actual, expected):
     if actual != expected:
         raise Problem("Папка изменилась. Повторите поиск.", 4)
-
-
-def label(wire):
-    # Decode only canonical IMAP4rev1 modified UTF-7. Never send a decoded name.
-    def decode(match):
-        data = match[1]
-        if not data:
-            return "&"
-        try:
-            raw = base64.b64decode(
-                data.replace(",", "/") + "=" * (-len(data) % 4), validate=True
-            )
-            out = raw.decode("utf-16-be")
-        except ValueError:
-            raise Problem("Некорректное имя папки IMAP.") from None
-        require(
-            out
-            and all(not ch.isascii() for ch in out)
-            and base64.b64encode(raw).decode().rstrip("=").replace("/", ",") == data
-        )
-        return out
-
-    require(
-        re.fullmatch(r"(?:[^&]|&[a-zA-Z0-9+,]*-)+", wire)
-        and not re.search(r"&[A-Za-z0-9+,]+-&[A-Za-z0-9+,]+-", wire)
-    )
-    title = re.sub(r"&([A-Za-z0-9+,]*)-", decode, wire)
-    require(title.isprintable() and title == title.strip())
-    return title
 
 
 def authorized_folders(profile):

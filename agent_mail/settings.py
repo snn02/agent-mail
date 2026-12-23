@@ -1,5 +1,6 @@
 """Trusted endpoints and untrusted per-run JSON are deliberately separate."""
 
+import base64
 import json
 import os
 import re
@@ -131,7 +132,7 @@ def account(name, protocol=None):
         if modern(obj):
             obj["policy"] = read_policy(obj.get("policy", {}))
         address(obj["account"])
-        require(effective_mode(obj) in ("read-only", "full"))
+        require(effective_mode(obj) in ("read-only", "drafts", "full"))
         endpoints = {"imap", "smtp"}.intersection(obj)
         require(endpoints)
         for key in endpoints:
@@ -193,6 +194,7 @@ def read_policy(obj):
             "allowed_read_folders",
             "allow_raw_messages",
             "allow_history",
+            "draft_folder",
             "limit",
             "max_message_bytes",
             "since",
@@ -206,6 +208,10 @@ def read_policy(obj):
     obj["allowed_read_folders"] = names
     require(type(obj.setdefault("allow_raw_messages", False)) is bool)
     require(type(obj.get("allow_history", False)) is bool)
+    if "draft_folder" in obj:
+        wire = folder_name(obj["draft_folder"])
+        require(wire != "INBOX" and "*" not in wire and "%" not in wire)
+        label(wire)
     if obj.get("allow_history"):
         require(len(names) <= 8, "Для истории разрешено до восьми папок.")
     validate_bounds(obj)
@@ -302,4 +308,41 @@ def can_history(profile):
     return (
         "imap" in profile
         and profile.get("policy", {}).get("allow_history", False) is True
+    )
+
+
+def label(wire):
+    # Decode only canonical IMAP4rev1 modified UTF-7. Never send a decoded name.
+    def decode(match):
+        data = match[1]
+        if not data:
+            return "&"
+        try:
+            raw = base64.b64decode(
+                data.replace(",", "/") + "=" * (-len(data) % 4), validate=True
+            )
+            out = raw.decode("utf-16-be")
+        except ValueError:
+            raise Problem("Некорректное имя папки IMAP.") from None
+        require(
+            out
+            and all(not ch.isascii() for ch in out)
+            and base64.b64encode(raw).decode().rstrip("=").replace("/", ",") == data
+        )
+        return out
+
+    require(
+        re.fullmatch(r"(?:[^&]|&[a-zA-Z0-9+,]*-)+", wire)
+        and not re.search(r"&[A-Za-z0-9+,]+-&[A-Za-z0-9+,]+-", wire)
+    )
+    title = re.sub(r"&([A-Za-z0-9+,]*)-", decode, wire)
+    require(title.isprintable() and title == title.strip())
+    return title
+
+
+def can_draft(profile):
+    return (
+        can_history(profile)
+        and effective_mode(profile) in ("drafts", "full")
+        and "draft_folder" in profile["policy"]
     )
