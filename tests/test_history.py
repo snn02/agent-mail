@@ -60,6 +60,18 @@ class HistoryCLI(unittest.TestCase):
     use_profile = test_contract.ContractTest.use_profile
     call = test_contract.ContractTest.call
 
+    def tearDown(self):
+        # Detect writes even if the caller ignores the mock's result or catches errors.
+        for method, args, kwargs in self.session.method_calls:
+            self.assertIn(method, {"login", "select", "response", "uid"})
+            if method == "select":
+                self.assertIs(kwargs.get("readonly"), True)
+            if method == "uid":
+                self.assertIn(args[0], {"search", "fetch"})
+                if args[0] == "fetch":
+                    self.assertIn("BODY.PEEK[", args[2])
+        self.smtp.assert_not_called()
+
     def test_allowed_folders_only(self):
         title = "Письма"
         encoded = (
