@@ -181,6 +181,14 @@ def exercise(base, package, previous, old_version, pwsh):
         require(
             archive_profile.read_bytes() == archive_bytes, "History profile changed"
         )
+        if expected == version:
+            for name in ("test", "history", "legacy"):
+                info = json.loads(run(folder, "doctor", "--account", name))
+                require(
+                    json.loads(run(folder, "doctor", "--account", name, "--drafts"))
+                    == {**info, "drafts": False},
+                    "Draft rights expanded",
+                )
         return folder
 
     def confirm(folder):
@@ -210,7 +218,27 @@ def exercise(base, package, previous, old_version, pwsh):
     backup = home / "backup"
     install(package)
     check(version)
-    require(not db.exists(), "Preview modified state")
+    drafts = home / "drafts.sqlite3"
+    require(not db.exists() and not drafts.exists(), "Preview modified state")
+    enabled = profile.with_name("drafts.json")
+    archive_data["mode"] = "drafts"
+    archive_data["policy"]["draft_folder"] = "Drafts"
+    approved = json.dumps(archive_data).encode()
+    enabled.write_bytes(approved)
+    subprocess.run(
+        [
+            str(active / "runtime/python.exe"),
+            "-I",
+            "-B",
+            "-c",
+            "from agent_mail.operations import reserve,account_scope,fingerprint; from agent_mail.settings import account; reserve('c'*32,account_scope(account('drafts'),'drafts'),fingerprint('test'),321)",
+        ],
+        cwd=base,
+        env=env,
+        check=True,
+        timeout=30,
+    )
+    reserved = drafts.read_bytes()
     active.rename(home / "clean")
     install(previous)
     expected_profile = (active / "examples/account.json").read_bytes()
@@ -253,6 +281,40 @@ def exercise(base, package, previous, old_version, pwsh):
     for expected in (version, old_version):
         folder = check(expected)
         verify_skill()
+        require(
+            enabled.read_bytes() == approved and drafts.read_bytes() == reserved,
+            "Draft profile or journal changed",
+        )
+        if expected == version:
+            rights = json.loads(
+                run(folder, "doctor", "--account", "drafts", "--drafts")
+            )
+            require(rights["drafts"] and not rights["send"], "Wrong draft permissions")
+            status = json.loads(
+                run(
+                    folder,
+                    "draft",
+                    "status",
+                    "--account",
+                    "drafts",
+                    "--input",
+                    "-",
+                    data=json.dumps({"key": "c" * 32}).encode(),
+                )
+            )
+            require(status == {"state": "unknown"}, "Lost draft reservation")
+        else:
+            result = subprocess.run(
+                [str(folder / "agent-mail.cmd"), "doctor", "--account", "drafts"],
+                env=env,
+                cwd=base,
+                capture_output=True,
+                timeout=30,
+            )
+            require(
+                result.returncode == 2 and not result.stdout,
+                "Old client accepted new permissions",
+            )
         require(db.read_bytes() == saved, "State changed during upgrade")
         confirm(folder)
         require(db.read_bytes() == saved, "Duplicate receipt changed journal")
@@ -265,6 +327,10 @@ def exercise(base, package, previous, old_version, pwsh):
             backup.rename(active)
     verify_skill()
     require(legacy.read_bytes() == legacy_bytes, "Legacy profile changed")
+    require(
+        enabled.read_bytes() == approved and drafts.read_bytes() == reserved,
+        "Rollback changed draft data",
+    )
     print(
         f"Clean install, preview, update {old_version} -> {version}, rollback, previous skill and state passed"
     )
