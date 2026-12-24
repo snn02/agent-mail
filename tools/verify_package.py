@@ -353,6 +353,37 @@ def exercise(base, package, previous, old_version, pwsh, unsupported):
     backup = home / "backup"
     install(package)
     check(version)
+    help_text = run(active, "send", "--help")
+    require(
+        "attachments" in help_text and "cc" in help_text.split(), "Missing send help"
+    )
+    example = json.loads((active / "examples/draft-files.json").read_bytes())
+    names = ["Авансовый отчёт 17.xlsx", "Чеки/Чек за такси № 5.pdf"]
+    require(example["attachments"] == names, "Unexpected example paths")
+    require(example["cc"] == ["review@example.org", "archive@example.org"], "Wrong Cc")
+    for name in names:
+        path = base / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"synthetic")
+    preview = run(
+        active,
+        "send",
+        "--account",
+        "test",
+        "--draft",
+        "-",
+        data=json.dumps(example, ensure_ascii=False).encode(),
+    )
+    require(
+        json.loads(preview)
+        == {
+            **example,
+            "sent": False,
+            "from": "agent@example.com",
+            "attachments": [Path(name).name for name in example["attachments"]],
+        },
+        "Unexpected preview with attachments",
+    )
     drafts = home / "drafts.sqlite3"
     require(not db.exists() and not drafts.exists(), "Preview modified state")
     enabled = profile.with_name("drafts.json")
