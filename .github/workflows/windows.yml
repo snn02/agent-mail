@@ -36,4 +36,4 @@ jobs:
         with:
           persist-credentials: false
       - shell: pwsh
-        run: ./tools/build.ps1 -StableTag v1.8.0
+        run: ./tools/build.ps1 -StableTag v1.9.0

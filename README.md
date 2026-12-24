@@ -254,7 +254,7 @@ $request | ConvertTo-Json -Compress | & $mail draft verify --account work --inpu
 
 Результат в stdout, диагностика в stderr. Коды 0 — успех, 1 — локальная ошибка, 2 — аргументы или настройки, 3 — запись Windows, 4 — сеть, вход или протокол, 5 — частичный приём SMTP или неизвестный результат передачи, 6 — частичный результат с errors и messages, 130 — прерывание. Справка доступна через --help.
 
-Сборка из доверенного checkout в PowerShell 7 на Windows x64 — `./tools/build.ps1 -StableTag v1.8.0`. Скрипт проверяет SHA-256 и подпись [встроенного Python 3.14.11](https://www.python.org/downloads/release/python-31411/), запускает тесты и сверяет ZIP с разрешённым составом, проверяет обновление с [закреплённой версии](https://github.com/snn02/agent-mail/blob/main/docs/ci.md) и создаёт ZIP и SHA256SUMS.txt в dist/. Для проверки требуется архив этой версии из GitHub Releases, который загрузится автоматически при отсутствии локальной копии. Лицензия Python включена в runtime. Правила разработки и исходное задание находятся в docs/ репозитория.
+Сборка из доверенного checkout в PowerShell 7 на Windows x64 — `./tools/build.ps1 -StableTag v1.9.0`. Скрипт проверяет SHA-256 и подпись [встроенного Python 3.14.11](https://www.python.org/downloads/release/python-31411/), запускает тесты и сверяет ZIP с разрешённым составом, проверяет обновление с [закреплённой версии](https://github.com/snn02/agent-mail/blob/main/docs/ci.md) и создаёт ZIP и SHA256SUMS.txt в dist/. Для проверки требуется архив этой версии из GitHub Releases, который загрузится автоматически при отсутствии локальной копии. Лицензия Python включена в runtime. Правила разработки и исходное задание находятся в docs/ репозитория.
 
 ## Ограничения чтения
 
