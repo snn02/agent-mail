@@ -1,0 +1,16 @@
+{
+  "account": "agent@example.org",
+  "credential_target": "agent-example-support",
+  "mode": "read-only",
+  "imap": {
+    "server": "imap.example.org",
+    "port": 993
+  },
+  "policy": {
+    "allowed_read_folders": [
+      "Support"
+    ],
+    "allow_raw_messages": false,
+    "allow_history": true
+  }
+}

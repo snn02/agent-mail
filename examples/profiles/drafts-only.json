@@ -1,0 +1,17 @@
+{
+  "account": "agent@example.org",
+  "credential_target": "agent-example-drafts-only",
+  "mode": "drafts",
+  "imap": {
+    "server": "imap.example.org",
+    "port": 993
+  },
+  "policy": {
+    "allowed_read_folders": [
+      "Support"
+    ],
+    "allow_raw_messages": false,
+    "allow_history": true,
+    "draft_folder": "Drafts"
+  }
+}

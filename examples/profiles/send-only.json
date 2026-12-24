@@ -1,0 +1,9 @@
+{
+  "account": "agent@example.org",
+  "credential_target": "agent-example-send-only",
+  "mode": "full",
+  "smtp": {
+    "server": "smtp.example.org",
+    "port": 465
+  }
+}
