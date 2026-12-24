@@ -2,6 +2,7 @@
 
 from email import policy
 from email.parser import BytesParser
+import io
 import json
 from pathlib import Path
 import smtplib
@@ -139,6 +140,8 @@ class SendFilesTest(unittest.TestCase):
             (TimeoutError("hidden-test-value"), 5, "unknown"),
             (smtplib.SMTPRecipientsRefused(denied), 4, "refused"),
             (smtplib.SMTPDataError(554, b"hidden-test-value"), 4, "refused"),
+            (smtplib.SMTPDataError(-1, b"hidden-test-value"), 5, "unknown"),
+            (smtplib.SMTPDataError(350, b"hidden-test-value"), 5, "unknown"),
         ):
             client.send_message.reset_mock()
             client.send_message.side_effect = [outcome]
@@ -197,3 +200,29 @@ class SendFilesTest(unittest.TestCase):
             [Path(x).name for x in draft["attachments"]],
         )
         self.assertNotIn(str(Path.cwd()).encode(), raw)
+
+    def test_invalid_reply_after_data_is_unknown(self):
+        client = smtplib.SMTP(local_hostname="offline.example.org")
+        client.helo_resp = b"offline"
+        self.smtp.return_value.__enter__.return_value = client
+        with (
+            patch.object(client, "login"),
+            patch.object(client, "mail", return_value=(250, b"OK")),
+            patch.object(client, "rcpt", return_value=(250, b"OK")),
+            patch.object(client, "send") as transmit,
+            patch.object(
+                client,
+                "file",
+                io.BytesIO(b"354 go\r\nbad hidden-test-value\r\n250 reset\r\n"),
+            ),
+            patch("agent_mail.cli.emit", wraps=cli_emit) as emit,
+        ):
+            self.call(*self.command, "--confirm", data=self.draft(), expected=5)
+        self.assertEqual(emit.call_args.args[0]["state"], "unknown")
+        self.assertEqual(
+            sum(
+                isinstance(c.args[0], bytes) and c.args[0].endswith(b"\r\n.\r\n")
+                for c in transmit.call_args_list
+            ),
+            1,
+        )

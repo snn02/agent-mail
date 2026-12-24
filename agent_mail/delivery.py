@@ -109,10 +109,12 @@ def transmit(profile, msg, recipients):
                 refused = client.send_message(
                     msg, from_addr=sender, to_addrs=recipients
                 )
+            except smtplib.SMTPDataError as exc:
+                # A malformed or unexpected final DATA reply does not prove refusal.
+                outcome = "refused" if 400 <= exc.smtp_code < 600 else "unknown"
             except (
                 smtplib.SMTPRecipientsRefused,
                 smtplib.SMTPSenderRefused,
-                smtplib.SMTPDataError,
                 smtplib.SMTPHeloError,
                 smtplib.SMTPNotSupportedError,
             ):
