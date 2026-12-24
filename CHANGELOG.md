@@ -1,5 +1,13 @@
 # Изменения
 
+## 1.9.0 · кандидат
+
+[Проект выпуска и приёмка](docs/releases/v1.9.0.md)
+
+- [#126](https://github.com/snn02/agent-mail/issues/126), [#127](https://github.com/snn02/agent-mail/issues/127), [#128](https://github.com/snn02/agent-mail/issues/128) — руководство для Windows, выделенная папка, шесть профилей и пять примеров запросов в ZIP.
+- [#129](https://github.com/snn02/agent-mail/issues/129), [#130](https://github.com/snn02/agent-mail/issues/130) — семь задач с почтой, согласованный с руководством навык и разбор ошибок. Передача внешней модели требует проверки данных владельцем. Обезличивание не выполняется.
+- [#124](https://github.com/snn02/agent-mail/issues/124), [#131](https://github.com/snn02/agent-mail/issues/131), [#132](https://github.com/snn02/agent-mail/issues/132) — проверка примеров и поставки с переходом с 1.8.0 и возвратом. Права, команды и форматы данных сохранены.
+
 ## [1.8.0](https://github.com/snn02/agent-mail/releases/tag/v1.8.0) — 24 декабря 2026 года
 
 [Проверка поставки и ретроспектива](docs/releases/v1.8.0.md)

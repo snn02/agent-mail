@@ -156,8 +156,14 @@ class GuideTests(unittest.TestCase):
         self.call(
             "search", "support", "--config", "-", data={"folder": "INBOX"}, code=2
         )
-        self.call("draft", "support", "preview", "--input", "-", data={}, code=2)
-        self.call("draft", "drafts-only", "create", "--input", "-", data={}, code=2)
+        problem = self.call(
+            "draft", "support", "preview", "--input", "-", data={}, code=2
+        )
+        self.assertIn("Запись черновика запрещена профилем", problem["error"])
+        problem = self.call(
+            "draft", "drafts-only", "create", "--input", "-", data={}, code=2
+        )
+        self.assertIn("Для записи нужны create и --confirm", problem["error"])
         self.assertEqual(settings.label("&BBAEMwQ1BD0EQgRL-"), "Агенты")
         self.local_only()
 
