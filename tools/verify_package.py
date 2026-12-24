@@ -76,6 +76,22 @@ def verify(package, runtime):
                 "examples/account.json",
                 "examples/draft.json",
                 "examples/draft-files.json",
+                "docs/user-guide/README.md",
+                "docs/user-guide/folders.md",
+                "docs/user-guide/profiles.md",
+                "docs/user-guide/scenarios.md",
+                "docs/user-guide/safety.md",
+                "examples/profiles/read-only.json",
+                "examples/profiles/isolated-folder.json",
+                "examples/profiles/reports.json",
+                "examples/profiles/support.json",
+                "examples/profiles/drafts-only.json",
+                "examples/profiles/send-only.json",
+                "examples/requests/read-only.json",
+                "examples/requests/isolated-folder.json",
+                "examples/requests/reports.json",
+                "examples/requests/support.json",
+                "examples/requests/drafts-only.json",
                 "examples/read.json",
                 "skills/agent-mail/SKILL.md",
                 "skills/agent-mail/agents/openai.yaml",
@@ -353,6 +369,26 @@ def exercise(base, package, previous, old_version, pwsh, unsupported):
     backup = home / "backup"
     install(package)
     check(version)
+    # Test the archive's embedded code and examples using only the tracked tests.
+    subprocess.run(
+        [
+            str(active / "runtime/python.exe"),
+            "-I",
+            "-B",
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "tests",
+            "-p",
+            "test_guide.py",
+            "-v",
+        ],
+        env=dict(env, GUIDE_TEST_ROOT=str(active)),
+        check=True,
+        timeout=120,
+    )
+    print("Guide examples, links, restrictions and simulated preview passed")
 
     def check_files():
         help_text = run(active, "send", "--help")

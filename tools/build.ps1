@@ -19,12 +19,31 @@ $sign = Get-AuthenticodeSignature $python
 if ($sign.Status -ne 'Valid' -or $sign.SignerCertificate.Subject -notlike 'CN=Python Software Foundation,*') {throw 'Invalid Python signature'}
 New-Item -ItemType Directory "$runtime/agent_mail" | Out-Null
 Copy-Item agent_mail/__init__.py,agent_mail/cli.py,agent_mail/credentials.py,agent_mail/delivery.py,agent_mail/history.py,agent_mail/drafts.py,agent_mail/operations.py,agent_mail/inbox.py,agent_mail/settings.py "$runtime/agent_mail"
+New-Item -ItemType Directory "$stage/docs/user-guide" -Force | Out-Null
+Copy-Item -LiteralPath "docs/user-guide/README.md" -Destination "$stage/docs/user-guide"
+Copy-Item -LiteralPath "docs/user-guide/folders.md" -Destination "$stage/docs/user-guide"
+Copy-Item -LiteralPath "docs/user-guide/profiles.md" -Destination "$stage/docs/user-guide"
+Copy-Item -LiteralPath "docs/user-guide/scenarios.md" -Destination "$stage/docs/user-guide"
+Copy-Item -LiteralPath "docs/user-guide/safety.md" -Destination "$stage/docs/user-guide"
+New-Item -ItemType Directory "$stage/examples/profiles" -Force | Out-Null
+Copy-Item -LiteralPath "examples/profiles/read-only.json" -Destination "$stage/examples/profiles"
+Copy-Item -LiteralPath "examples/profiles/isolated-folder.json" -Destination "$stage/examples/profiles"
+Copy-Item -LiteralPath "examples/profiles/reports.json" -Destination "$stage/examples/profiles"
+Copy-Item -LiteralPath "examples/profiles/support.json" -Destination "$stage/examples/profiles"
+Copy-Item -LiteralPath "examples/profiles/drafts-only.json" -Destination "$stage/examples/profiles"
+Copy-Item -LiteralPath "examples/profiles/send-only.json" -Destination "$stage/examples/profiles"
+New-Item -ItemType Directory "$stage/examples/requests" -Force | Out-Null
+Copy-Item -LiteralPath "examples/requests/read-only.json" -Destination "$stage/examples/requests"
+Copy-Item -LiteralPath "examples/requests/isolated-folder.json" -Destination "$stage/examples/requests"
+Copy-Item -LiteralPath "examples/requests/reports.json" -Destination "$stage/examples/requests"
+Copy-Item -LiteralPath "examples/requests/support.json" -Destination "$stage/examples/requests"
+Copy-Item -LiteralPath "examples/requests/drafts-only.json" -Destination "$stage/examples/requests"
 Copy-Item main.py $runtime
 Copy-Item tools/agent-mail.cmd,README.md,install-skill.ps1 $stage
 New-Item -ItemType Directory "$stage/skills/agent-mail/agents" -Force | Out-Null
 Copy-Item skills/agent-mail/SKILL.md "$stage/skills/agent-mail"
 Copy-Item skills/agent-mail/agents/openai.yaml "$stage/skills/agent-mail/agents"
-New-Item -ItemType Directory "$stage/examples" | Out-Null
+New-Item -ItemType Directory "$stage/examples" -Force | Out-Null
 Copy-Item examples/account.json,examples/draft.json,examples/draft-files.json,examples/read.json "$stage/examples"
 & $python -I -B -m unittest discover -s tests -v
 if ($LASTEXITCODE) {throw 'Tests failed'}
