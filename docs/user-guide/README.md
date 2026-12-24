@@ -82,4 +82,4 @@ $query = Join-Path $root 'bin\examples\requests\isolated-folder.json'
 
 Проверьте тему в `messages`. Если есть ошибки в `errors` или `more=true`, список неполный.
 
-[Выбор профиля](profiles.md) · [Семь сценариев работы](scenarios.md) · [Проверка ограничений](folders.md)
+[Как включить историю и черновики](folders.md#как-включить-историю-и-черновики) · [Выбор профиля](profiles.md) · [Семь сценариев работы](scenarios.md) · [Проверка ограничений](folders.md)

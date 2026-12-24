@@ -44,6 +44,10 @@ def parse(argv):
         ("search", "Искать письма в истории в пределах политики"),
         ("get", "Прочитать текст письма из истории по id без изменения флагов"),
         ("thread", "Прочитать доступную часть цепочки по id из поиска"),
+        (
+            "setup-folders",
+            "Мастер владельца: настроить историю и черновики без чтения писем",
+        ),
         ("folders", "Проверить доступные папки истории"),
         ("check", "Проверить вход по IMAP"),
         ("preview", "Показать заголовки новых непрочитанных писем"),
@@ -79,6 +83,12 @@ def parse(argv):
                 "--check",
                 action="store_true",
                 help="только для status, сверить собственный Message-ID на сервере",
+            )
+        if name == "setup-folders":
+            p.add_argument(
+                "--restore",
+                action="store_true",
+                help="вернуть предыдущие настройки без подключения",
             )
         if name == "check":
             p.add_argument(
@@ -150,6 +160,11 @@ def emit(result, error=False):
 
 def run(args):
     cmd = args.command
+    if cmd == "setup-folders":
+        from . import setup_folders
+
+        emit({"status": setup_folders.run(args.account, args.restore)})
+        return 0
     if cmd == "ack":
         data = read_json(args.input)
         require(set(data) == {"receipts"})
