@@ -1,6 +1,8 @@
 # Изменения
 
-## В подготовке — 1.7.0
+## [1.7.0](https://github.com/snn02/agent-mail/releases/tag/v1.7.0) — 24 декабря 2026 года
+
+[Проверка поставки и ретроспектива](docs/releases/v1.7.0.md)
 
 - [#97](https://github.com/snn02/agent-mail/issues/97), [#98](https://github.com/snn02/agent-mail/issues/98) — новая команда `draft verify` сверяет ссылку в сохранённом ответе с исходным письмом. Возвращает исход записи и результат сверки отдельно. Не читает тело и не изменяет письма.
 - [#99](https://github.com/snn02/agent-mail/issues/99), [#100](https://github.com/snn02/agent-mail/issues/100) — проверены ответы и отказы на имитаторе IMAP. Необязательный навык объясняет, когда нужна ручная сверка.
