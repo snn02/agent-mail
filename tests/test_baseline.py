@@ -18,15 +18,15 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(
             package.BASELINE,
             (
-                "v1.7.0",
+                "v1.8.0",
                 "agent-mail-windows-x64.zip",
-                "d8d1309fc111842b6052984ad307ece4577ba256edc49c23621f0542ef0bd660",
+                "4aa7627d48fd9856eb8e454d04269a7bc5590addb1db5f32c8a8500b7f95c5f7",
             ),
         )
         self.assertEqual(package.PRE_DRAFTS[0], "v1.4.0")
         with patch("urllib.request.urlopen", side_effect=AssertionError):
             with self.assertRaisesRegex(SystemExit, "Outdated"):
-                package.previous_release(Path("."), "v1.6.0")
+                package.previous_release(Path("."), "v1.7.0")
 
     def test_bad_version_or_stale_pin_stops_before_download(self):
         with patch("urllib.request.urlopen") as download:
