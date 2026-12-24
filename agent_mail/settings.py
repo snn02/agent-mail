@@ -117,6 +117,15 @@ def account(name, protocol=None):
     require(re.fullmatch(r"[a-zA-Z0-9_-]{1,60}", name), "Неверное имя профиля.")
     try:
         obj = read_json(home() / "accounts" / (name + ".json"))
+    except Problem:
+        raise Problem(
+            "Проверьте почтовый профиль, режим и параметры подключений."
+        ) from None
+    return validate_account(obj, protocol)
+
+
+def validate_account(obj, protocol=None):
+    try:
         require(
             set(obj)
             <= {

@@ -111,6 +111,7 @@ def verify(package, runtime):
                 "agent_mail/operations.py",
                 "agent_mail/inbox.py",
                 "agent_mail/settings.py",
+                "agent_mail/setup_folders.py",
             )
         },
     }
