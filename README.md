@@ -2,7 +2,7 @@
 
 Командная строка для агентов Windows x64. Ищет переписку, получает непрочитанные письма по IMAP, сохраняет согласованные ответы в черновиках и отправляет письма с копиями и вложениями через SMTP. Пароль остаётся в Диспетчере учётных данных Windows. Оба подключения используют TLS с начала соединения.
 
-[Первое письмо в отдельной папке](https://github.com/snn02/agent-mail/blob/main/docs/user-guide/README.md) · [Как выбрать профиль](https://github.com/snn02/agent-mail/blob/main/docs/user-guide/profiles.md)
+[Первое письмо в отдельной папке](docs/user-guide/README.md) · [Как выбрать профиль](docs/user-guide/profiles.md)
 
 ## Установка
 

@@ -1,0 +1,300 @@
+"""Exercise the published guide using isolated synthetic profiles and no real mail."""
+
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from email.message import EmailMessage
+from unittest.mock import patch
+
+from agent_mail import cli, settings
+from test_client import Mailbox
+
+
+ROOT = Path(
+    os.environ.get("GUIDE_TEST_ROOT", Path(__file__).resolve().parents[1])
+).resolve()
+GUIDE = ROOT / "docs/user-guide"
+PROFILES = ROOT / "examples/profiles"
+REQUESTS = ROOT / "examples/requests"
+FOLDERS = {
+    "read-only": "INBOX",
+    "isolated-folder": "Agents",
+    "support": "Support",
+    "reports": "Reports",
+    "drafts-only": "Support",
+    "send-only": None,
+}
+ISOLATED = "isolated-folder"
+
+
+class GuideTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.home = root / "agent-mail"
+        self.accounts = self.home / "accounts"
+        shutil.copytree(PROFILES, self.accounts)
+        self.enterContext(patch.dict(os.environ, {"LOCALAPPDATA": str(root)}))
+        self.addCleanup(os.chdir, Path.cwd())
+        self.first = root / "Project A"
+        self.second = root / "Проект Б"
+        self.first.mkdir()
+        self.second.mkdir()
+        os.chdir(self.first)
+        self.imap = self.enterContext(patch("agent_mail.inbox.imaplib.IMAP4_SSL"))
+        self.smtp = self.enterContext(patch("agent_mail.delivery.smtplib.SMTP_SSL"))
+        self.secret = self.enterContext(
+            patch("agent_mail.inbox.password_from_windows", return_value="fake")
+        )
+        self.out_secret = self.enterContext(
+            patch(
+                "agent_mail.delivery.password_from_windows", side_effect=AssertionError
+            )
+        )
+        self.enterContext(patch("socket.create_connection", side_effect=AssertionError))
+
+    def local_only(self):
+        for spy in (self.imap, self.smtp, self.secret, self.out_secret):
+            spy.assert_not_called()
+        for db in ("receipts.sqlite3", "drafts.sqlite3"):
+            self.assertFalse((self.home / db).exists())
+
+    def call(self, cmd, profile, *args, data=None, code=0):
+        stream = self.enterContext(
+            io.TextIOWrapper(io.BytesIO(json.dumps(data).encode()))
+        )
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            patch.object(sys, "stdin", stream),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            status = cli.main([cmd, "--account", profile, *args])
+        self.assertEqual(status, code, err.getvalue())
+        payload, empty = (err, out) if code else (out, err)
+        self.assertEqual(empty.getvalue(), "")
+        result = json.loads(payload.getvalue())
+        if code:
+            self.assertEqual(result["code"], code)
+        return result
+
+    def test_examples_and_permissions(self):
+        self.assertEqual({p.stem for p in PROFILES.glob("*.json")}, set(FOLDERS))
+        self.assertEqual(
+            {p.stem for p in REQUESTS.glob("*.json")}, set(FOLDERS) - {"send-only"}
+        )
+        for name, folder in FOLDERS.items():
+            with self.subTest(name=name):
+                rights = self.call("doctor", name, "--history", "--drafts")
+                self.assertEqual(
+                    rights,
+                    dict(
+                        mode={"send-only": "full", "drafts-only": "drafts"}.get(
+                            name, "read-only"
+                        ),
+                        read=bool(folder),
+                        raw=False,
+                        history=name in ("support", "drafts-only"),
+                        drafts=name == "drafts-only",
+                        send=name == "send-only",
+                        draft_local=True,
+                        server_checked=False,
+                    ),
+                )
+                profile = settings.account(name)
+                if folder:
+                    self.assertNotIn("smtp", profile)
+                    self.assertEqual(
+                        profile["policy"]["allowed_read_folders"], [folder]
+                    )
+                    query = settings.read_json(REQUESTS / (name + ".json"))
+                    self.assertEqual(query, {"folder": folder, "limit": 5})
+                    settings.authorize_read(profile, query, False)
+                    self.call(
+                        "read",
+                        name,
+                        "--config",
+                        "-",
+                        "--raw",
+                        "--defer-ack",
+                        data={"folder": folder},
+                        code=2,
+                    )
+                    self.call(
+                        "send",
+                        name,
+                        "--draft",
+                        str(ROOT / "examples/draft.json"),
+                        "--confirm",
+                        code=2,
+                    )
+                else:
+                    self.call("preview", name, "--config", "-", data={}, code=2)
+        self.local_only()
+
+    def test_refusals_before_credentials(self):
+        for query in (
+            {},
+            {"folder": "INBOX"},
+            {"folder": "Other"},
+            {"folder": "Agents/Sub"},
+        ):
+            for cmd in ("preview", "read"):
+                problem = self.call(cmd, ISOLATED, "--config", "-", data=query, code=2)
+                self.assertIn("Папка запрещена", problem["error"])
+        for cmd in ("get", "thread"):
+            problem = self.call(cmd, ISOLATED, "--id", "invalid", code=2)
+            self.assertIn("История недоступна", problem["error"])
+        self.call("folders", ISOLATED, code=2)
+        self.call(
+            "search", "support", "--config", "-", data={"folder": "INBOX"}, code=2
+        )
+        self.call("draft", "support", "preview", "--input", "-", data={}, code=2)
+        self.call("draft", "drafts-only", "create", "--input", "-", data={}, code=2)
+        self.assertEqual(settings.label("&BBAEMwQ1BD0EQgRL-"), "Агенты")
+        self.local_only()
+
+    def test_local_files_without_smtp(self):
+        path = self.first / "draft.local.json"
+        shutil.copyfile(ROOT / "examples/draft-files.json", path)
+        draft = json.loads(path.read_bytes())
+        names = ["Авансовый отчёт 17.xlsx", "Чеки/Чек за такси № 5.pdf"]
+        self.assertEqual(draft["attachments"], names)
+        for name in names:
+            file = self.first / name
+            file.parent.mkdir(exist_ok=True)
+            file.write_bytes(b"synthetic")
+        os.chdir(self.second)
+        result = self.call("send", "send-only", "--draft", str(path))
+        self.assertIs(result["sent"], False)
+        self.assertEqual(result["cc"], draft["cc"])
+        self.assertEqual(result["attachments"], [Path(n).name for n in names])
+        self.local_only()
+
+    def test_invalid_example(self):
+        path = self.accounts / (ISOLATED + ".json")
+        config = json.loads(path.read_bytes())
+        config["policy"]["allow_history"] = "false"
+        path.write_text(json.dumps(config), encoding="utf-8")
+        self.call("doctor", ISOLATED, code=2)
+        self.local_only()
+
+    def test_preview_in_two_projects(self):
+        message = EmailMessage()
+        message["From"] = "robot@example.org"
+        message["Subject"] = "Учебное обращение"
+        message.set_content("Private body")
+        mailbox = Mailbox()
+        mailbox.raw = message.as_bytes()
+        client = self.imap.return_value.__enter__.return_value
+        client.login.return_value = ("OK", [b"ok"])
+        client.select.return_value = ("OK", [b"1"])
+        client.response.side_effect = mailbox.response
+        client.uid.side_effect = mailbox.uid
+        for project in (self.first, self.second):
+            os.chdir(project)
+            rows = self.call(
+                "preview", ISOLATED, "--config", str(REQUESTS / "isolated-folder.json")
+            )
+            self.assertEqual(rows["errors"], [])
+            (row,) = rows["messages"]
+            self.assertEqual(row["subject"], message["Subject"])
+            self.assertNotIn("body", row)
+            client.select.assert_called_once_with('"Agents"', readonly=True)
+            client.select.reset_mock()
+            self.assertEqual(mailbox.body_calls, 0)
+            with sqlite3.connect(self.home / "receipts.sqlite3") as db:
+                self.assertEqual(
+                    db.execute("SELECT COUNT(*) FROM received").fetchone()[0], 0
+                )
+            db.close()
+            self.imap.reset_mock()
+            self.secret.reset_mock()
+            self.call(
+                "preview", ISOLATED, "--config", "-", data={"folder": "Other"}, code=2
+            )
+            result = self.call(
+                "send", "send-only", "--draft", str(ROOT / "examples/draft.json")
+            )
+            self.assertIs(result["sent"], False)
+            for spy in (self.imap, self.smtp, self.secret, self.out_secret):
+                spy.assert_not_called()
+
+    def check_links(self, text, source):
+        import posixpath
+
+        for link in re.findall(r"\]\(([^)]+)\)", text):
+            if link.startswith("https://github.com/snn02/agent-mail/"):
+                continue
+            path, _, anchor = link.partition("#")
+            file = posixpath.normpath(
+                posixpath.join(source.parent.relative_to(ROOT).as_posix(), path)
+            )
+            self.assertIn(file, self.members)
+            if anchor:
+                titles = re.findall(
+                    r"^#+ (.+)$", (ROOT / file).read_text("utf-8"), re.M
+                )
+                self.assertIn(
+                    anchor,
+                    [
+                        re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
+                        for title in titles
+                    ],
+                )
+
+    def test_navigation(self):
+        self.members = {"README.md", "examples/draft.json", "examples/draft-files.json"}
+        for path in (PROFILES, REQUESTS, GUIDE):
+            self.members.update(
+                f.relative_to(ROOT).as_posix() for f in path.iterdir() if f.is_file()
+            )
+        start = GUIDE / "README.md"
+        self.assertIn(
+            "](docs/user-guide/README.md)", (ROOT / "README.md").read_text("utf-8")
+        )
+        self.assertIn(
+            "docs/user-guide/README.md",
+            (ROOT / "skills/agent-mail/SKILL.md").read_text("utf-8"),
+        )
+        for path in GUIDE.glob("*.md"):
+            self.check_links(path.read_text("utf-8"), path)
+            if path != start:
+                self.assertIn("](" + path.name + ")", start.read_text("utf-8"))
+        with self.assertRaises(AssertionError):
+            self.check_links("[broken](../missing.md)", start)
+
+    def test_examples_are_present(self):
+        cases = {
+            "README.md": [
+                "& $mail --version",
+                "& $mail doctor --account isolated-folder --history --drafts",
+                "& $mail preview --account isolated-folder --config $query",
+                r"$query = Join-Path $root 'bin\examples\requests\isolated-folder.json'",
+            ],
+            "profiles.md": [
+                "& $mail doctor --account isolated-folder --history --drafts"
+            ],
+            "folders.md": [
+                """'{"folder":"INBOX"}' | & $mail preview --account isolated-folder --config -""",
+                """'{"folder":"Agents"}' | & $mail read --account isolated-folder --config - --raw --defer-ack | Out-Null""",
+            ],
+            "scenarios.md": [
+                r'& $mail preview --account isolated-folder --config "$examples\requests\isolated-folder.json"',
+                r"& $mail send --account send-only --draft .\draft.local.json",
+            ],
+        }
+        for file, commands in cases.items():
+            text = (GUIDE / file).read_text("utf-8")
+            blocks = re.findall(r"^```powershell\n(.*?)^```", text, re.M | re.S)
+            lines = "".join(blocks).splitlines()
+            for cmd in commands:
+                self.assertIn(cmd, lines)
+            self.assertFalse(any("--confirm" in line for line in lines))
