@@ -6,7 +6,7 @@ import sqlite3
 import sys
 
 from . import VERSION, history, drafts
-from .delivery import send
+from .delivery import DeliveryError, send
 from .inbox import journal, receive, remember
 from .settings import (
     account,
@@ -50,7 +50,7 @@ def parse(argv):
         ("read", "Получить новые непрочитанные письма"),
         (
             "send",
-            "Проверить текст без сети или отправить с --confirm при разрешении SMTP",
+            "Проверить письмо, копии и вложения без SMTP или отправить с --confirm",
         ),
         ("ack", "Подтвердить обработку после read --defer-ack"),
     ]:
@@ -124,12 +124,12 @@ def parse(argv):
             p.add_argument(
                 "--draft",
                 required=True,
-                help="JSON с to, subject, body или - для stdin",
+                help="JSON с to, subject, body и необязательными массивами cc и attachments. Пути от каталога JSON, для stdin (-) от текущего каталога",
             )
             p.add_argument(
                 "--confirm",
                 action="store_true",
-                help="отправить одно письмо через SMTP",
+                help="отправить по SMTP всем адресатам. При коде 5 сверить доставку, не повторять",
             )
         if name == "ack":
             p.add_argument(
@@ -202,7 +202,7 @@ def run(args):
     elif cmd == "send":
         if args.confirm:
             require(can_send(profile), "Отправка недоступна для профиля.")
-        emit(send(profile, read_json(args.draft), args.confirm))
+        emit(send(profile, read_json(args.draft), args.confirm, draft_path=args.draft))
     elif cmd == "check":
         emit(receive(profile, None, None))
     else:
@@ -232,6 +232,12 @@ def run(args):
 def main(argv=None):
     try:
         return run(parse(sys.argv[1:] if argv is None else argv))
+    except DeliveryError as exc:
+        error = {"error": str(exc), "code": exc.code, "state": exc.state}
+        if exc.refused_indices is not None:
+            error["refused_indices"] = exc.refused_indices
+        emit(error, True)
+        return exc.code
     except drafts.CheckError as exc:
         emit({"error": str(exc), "code": exc.code, "reason": exc.reason}, True)
         return exc.code

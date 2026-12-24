@@ -83,7 +83,7 @@ class BaselineTests(unittest.TestCase):
         def verify(value):
             package.verify_docs(
                 value,
-                {"skills/agent-mail/SKILL.md"},
+                {"skills/agent-mail/SKILL.md", "examples/draft-files.json"},
                 {
                     "docs/history.md",
                     "docs/drafts.md",
