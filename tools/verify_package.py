@@ -34,8 +34,7 @@ PRE_DRAFTS = (
 
 
 def previous_release(directory, stable=None):
-    if stable is not None:
-        require(BASELINE[0] == stable, "Outdated upgrade baseline")
+    require(BASELINE[0] == stable, "Outdated upgrade baseline")
     return pinned_release(directory, BASELINE)
 
 
@@ -481,7 +480,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("package")
     parser.add_argument("runtime")
-    parser.add_argument("--stable")
+    parser.add_argument("--stable", required=True)
     parser.add_argument("--pwsh", required=True)
     args = parser.parse_args()
     verify(args.package, args.runtime)

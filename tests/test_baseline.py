@@ -30,6 +30,8 @@ class BaselineTests(unittest.TestCase):
 
     def test_bad_version_or_stale_pin_stops_before_download(self):
         with patch("urllib.request.urlopen") as download:
+            with self.assertRaisesRegex(SystemExit, "Outdated"):
+                package.previous_release(Path("."))
             with self.assertRaises(SystemExit):
                 package.previous_release(Path("."), "")
             with self.assertRaises(SystemExit):
@@ -38,7 +40,7 @@ class BaselineTests(unittest.TestCase):
                 patch.object(package, "BASELINE", ("latest", "x", "bad")),
                 self.assertRaises(SystemExit),
             ):
-                package.previous_release(Path("."))
+                package.previous_release(Path("."), "latest")
             download.assert_not_called()
 
     def test_reject_modified_download_retry_and_cache(self):
@@ -54,14 +56,14 @@ class BaselineTests(unittest.TestCase):
         ):
             folder = Path(root)
             with self.assertRaises(SystemExit):
-                package.previous_release(folder)
+                package.previous_release(folder, "v1.0.0")
             self.assertFalse(list(folder.iterdir()))
             path, version = package.previous_release(folder, "v1.0.0")
             self.assertEqual(version, "1.0.0")
             self.assertEqual(path.read_bytes(), payload)
             path.write_bytes(b"bad")
             with self.assertRaises(SystemExit):
-                package.previous_release(folder)
+                package.previous_release(folder, "v1.0.0")
             self.assertEqual(download.call_count, 2)
 
     def test_both_cached_archives_are_pinned(self):
