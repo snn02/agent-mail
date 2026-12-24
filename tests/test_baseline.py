@@ -88,6 +88,8 @@ class BaselineTests(unittest.TestCase):
                 {"skills/agent-mail/SKILL.md", "examples/draft-files.json"},
                 {
                     "docs/history.md",
+                    "docs/user-guide/README.md",
+                    "docs/user-guide/profiles.md",
                     "docs/drafts.md",
                     "docs/ci.md",
                     "docs/architecture/adr/0005-check-drafts.md",
