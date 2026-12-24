@@ -1,0 +1,13 @@
+{
+  "to": "accounts@example.org",
+  "cc": [
+    "review@example.org",
+    "archive@example.org"
+  ],
+  "subject": "Авансовый отчёт № 17",
+  "body": "Добрый день! Прилагаю отчёт и чек.",
+  "attachments": [
+    "Авансовый отчёт 17.xlsx",
+    "Чеки/Чек за такси № 5.pdf"
+  ]
+}

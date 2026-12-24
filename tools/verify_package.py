@@ -76,6 +76,7 @@ def verify(package, runtime):
                 "install-skill.ps1",
                 "examples/account.json",
                 "examples/draft.json",
+                "examples/draft-files.json",
                 "examples/read.json",
                 "skills/agent-mail/SKILL.md",
                 "skills/agent-mail/agents/openai.yaml",

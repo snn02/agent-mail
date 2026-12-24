@@ -24,7 +24,7 @@ New-Item -ItemType Directory "$stage/skills/agent-mail/agents" -Force | Out-Null
 Copy-Item skills/agent-mail/SKILL.md "$stage/skills/agent-mail"
 Copy-Item skills/agent-mail/agents/openai.yaml "$stage/skills/agent-mail/agents"
 New-Item -ItemType Directory "$stage/examples" | Out-Null
-Copy-Item examples/account.json,examples/draft.json,examples/read.json "$stage/examples"
+Copy-Item examples/account.json,examples/draft.json,examples/draft-files.json,examples/read.json "$stage/examples"
 & $python -I -B -m unittest discover -s tests -v
 if ($LASTEXITCODE) {throw 'Tests failed'}
 & "$stage/agent-mail.cmd" --version
