@@ -307,14 +307,12 @@ def wizard(name, restore):
             ),
             STALE,
         )
+        current_mode = settings.effective_mode(original)
+        prior_mode = settings.effective_mode(proposed)
         require(
-            settings.can_send(original) == settings.can_send(proposed)
-            and original.get("mode", "read-only")
-            == (
-                "drafts"
-                if proposed.get("mode", "read-only") == "read-only"
-                and original.get("mode") == "drafts"
-                else proposed.get("mode", "read-only")
+            (
+                current_mode == prior_mode
+                or (current_mode, prior_mode) == ("drafts", "read-only")
             )
             and all(
                 original.get("policy", {}).get(k) == proposed.get("policy", {}).get(k)
@@ -338,6 +336,12 @@ def wizard(name, restore):
             "1 — история входящих и отправленных, 2 — ответы в черновиках с историей текущих папок, 3 — всё вместе.",
             3,
         )
+        if action == 1 and not settings.can_history(original):
+            require(
+                settings.effective_mode(original) == "read-only"
+                or "draft_folder" not in original.get("policy", {}),
+                "В профиле уже задана папка ответов. История включит и запись. Если нужны оба права, запустите мастер снова и выберите 3.",
+            )
         choose("1 — разрешить запрос списка папок на сервере. Письма не читаются.", 1)
         with mailbox(original) as client:
             items = catalog(checked(client.list('""', '"*"')))

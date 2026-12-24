@@ -79,6 +79,20 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(out.getvalue(), "")
         self.assertIn(f'"code": {code}', self.messages)
 
+    def test_history_cannot_activate_dormant_writes(self):
+        for mode in ("full", "drafts"):
+            with self.subTest(mode=mode):
+                self.use_profile(
+                    mode=mode,
+                    policy={"draft_folder": self.target, "allow_history": False},
+                )
+                old = self.path.read_bytes()
+                self.execute("1\n1\n1\nДА\n", code=2)
+                self.assertIn("выберите 3", self.messages)
+                self.imap.assert_not_called()
+                self.assertEqual(self.path.read_bytes(), old)
+                self.assertFalse(self.backup.exists())
+
     def test_roundtrip(self):
         old = self.path.read_bytes()
         self.assertEqual(self.execute("3\n1\n1\nДА\n"), "saved")
