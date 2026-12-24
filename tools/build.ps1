@@ -39,7 +39,7 @@ Copy-Item -LiteralPath "examples/requests/reports.json" -Destination "$stage/exa
 Copy-Item -LiteralPath "examples/requests/support.json" -Destination "$stage/examples/requests"
 Copy-Item -LiteralPath "examples/requests/drafts-only.json" -Destination "$stage/examples/requests"
 Copy-Item main.py $runtime
-Copy-Item tools/agent-mail.cmd,README.md,install-skill.ps1 $stage
+Copy-Item tools/agent-mail.cmd,README.md,CLI.md,install-skill.ps1 $stage
 New-Item -ItemType Directory "$stage/skills/agent-mail/agents" -Force | Out-Null
 Copy-Item skills/agent-mail/SKILL.md "$stage/skills/agent-mail"
 Copy-Item skills/agent-mail/agents/openai.yaml "$stage/skills/agent-mail/agents"

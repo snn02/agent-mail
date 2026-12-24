@@ -80,7 +80,10 @@ class BaselineTests(unittest.TestCase):
     def test_offline_examples(self):
         root = Path(__file__).resolve().parents[1]
         script = (root / "tools/test-examples.ps1").read_text(encoding="utf-8")
-        text = (root / "README.md").read_text(encoding="utf-8")
+        text = "\n".join(
+            (root / name).read_text(encoding="utf-8")
+            for name in ("README.md", "CLI.md")
+        )
 
         def verify(value):
             package.verify_docs(
@@ -88,6 +91,10 @@ class BaselineTests(unittest.TestCase):
                 {
                     "skills/agent-mail/SKILL.md",
                     "examples/draft-files.json",
+                    "CLI.md",
+                    "docs/user-guide/folders.md",
+                    "docs/user-guide/safety.md",
+                    "docs/user-guide/scenarios.md",
                     "docs/user-guide/README.md",
                     "docs/user-guide/profiles.md",
                 },

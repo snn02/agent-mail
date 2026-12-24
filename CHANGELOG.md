@@ -1,5 +1,10 @@
 # Изменения
 
+## 1.9.1
+
+- [#145](https://github.com/snn02/agent-mail/issues/145) — короткий README и [руководство](docs/user-guide/README.md) с готовыми запросами к агенту. [Справочник команд](CLI.md) доступен в ZIP. Команды, права и форматы писем не изменились.
+- [#141](https://github.com/snn02/agent-mail/issues/141) — проверка обновления с 1.9.0 и возврата.
+
 ## [1.9.0](https://github.com/snn02/agent-mail/releases/tag/v1.9.0) — 24 декабря 2026 года
 
 [Проверка поставки и ретроспектива](docs/releases/v1.9.0.md)

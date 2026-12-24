@@ -1,4 +1,4 @@
-# Only this reviewed script runs. README content is never evaluated.
+# Only this reviewed script runs. Markdown content is never evaluated.
 $ErrorActionPreference = 'Stop'
 $stage = 10
 trap { exit $stage }

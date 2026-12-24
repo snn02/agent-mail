@@ -72,6 +72,7 @@ def verify(package, runtime):
             name: Path(name).read_bytes()
             for name in (
                 "README.md",
+                "CLI.md",
                 "install-skill.ps1",
                 "examples/account.json",
                 "examples/draft.json",
@@ -174,7 +175,9 @@ def check_examples(package, pwsh):
     )
     with ZipFile(package) as z:
         verify_docs(
-            z.read("README.md").decode().replace("\r\n", "\n"),
+            (z.read("README.md") + b"\n" + z.read("CLI.md"))
+            .decode()
+            .replace("\r\n", "\n"),
             set(z.namelist()),
             tracked,
             script.read_text(encoding="utf-8"),

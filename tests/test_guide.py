@@ -257,7 +257,12 @@ class GuideTests(unittest.TestCase):
                 )
 
     def test_navigation(self):
-        self.members = {"README.md", "examples/draft.json", "examples/draft-files.json"}
+        self.members = {
+            "CLI.md",
+            "README.md",
+            "examples/draft.json",
+            "examples/draft-files.json",
+        }
         for path in (PROFILES, REQUESTS, GUIDE):
             self.members.update(
                 f.relative_to(ROOT).as_posix() for f in path.iterdir() if f.is_file()
