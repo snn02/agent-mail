@@ -1,5 +1,10 @@
 # Изменения
 
+## 1.8.0 — кандидат
+
+- [#119](https://github.com/snn02/agent-mail/issues/119) — `send` принимает `cc` и `attachments`. Проверка без сети показывает получателей и имена файлов. При коде 5 различайте `partial` и `unknown`, сверяйте доставку до повтора.
+- [#112](https://github.com/snn02/agent-mail/issues/112), [#121](https://github.com/snn02/agent-mail/issues/121) — проверка перехода с 1.7.0 и возврата, единая установка Windows и инструкции для навыка. Старый текстовый JSON, профили и журналы не требуют миграции.
+
 ## [1.7.0](https://github.com/snn02/agent-mail/releases/tag/v1.7.0) — 24 декабря 2026 года
 
 [Проверка поставки и ретроспектива](docs/releases/v1.7.0.md)
