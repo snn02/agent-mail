@@ -27,7 +27,8 @@ def delivered(uid):
 
 
 class Server:
-    def __init__(self):
+    def __init__(self, recipient):
+        self.recipient = recipient
         self.commands = self.headers = self.calls = self.connections = self.volume = 0
         self.skips = 0
         self.disconnected = False
@@ -56,7 +57,8 @@ class Server:
             lo, hi = map(int, args[2].split(":"))
             dates = {"01-Jan-2024": EARLY, "31-Dec-2024": BOUNDARY, "01-Jan-2026": END}
             start, end = dates[args[5]], dates[args[7]]
-            require(args[8:] in ((), ("FROM", '"user@example.org"')))
+            field = "TO" if self.recipient else "FROM"
+            require(args[8:] in ((), (field, '"user@example.org"')))
             found = [
                 str(i)
                 for i in range(lo, hi + 1)
@@ -69,7 +71,9 @@ class Server:
         require(
             cmd == "fetch"
             and args[1]
-            == "(UID FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO)]<0.16385>)"
+            == "(UID FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO"
+            + (" TO" if self.recipient else "")
+            + ")]<0.16385>)"
         )
         self.headers += 1
         uid = int(args[0])
@@ -81,13 +85,17 @@ class Server:
         )
         size = 3000000 if uid == 2 else (17000 if uid == 3 else 500)
         subject = "x" * 16500 if uid == 3 else "Report"
+        if self.recipient:
+            sender = (
+                "owner@example.org\r\nTo: " + sender + ", hidden-test-value@example.org"
+            )
         raw = f"From: {sender}\r\nSubject: {subject}\r\n\r\n".encode()[:16385]
         self.volume += len(raw)
         return "OK", [(f"1 (UID {uid} FLAGS () RFC822.SIZE {size}".encode(), raw), b")"]
 
 
-def run(cli, mode):
-    server = Server()
+def run(cli, mode, recipient=False):
+    server = Server(recipient)
     server.simulate_loss = mode == "interrupt"
     profile = cli.settings.validate_account(
         {
@@ -100,7 +108,15 @@ def run(cli, mode):
         },
         "imap",
     )
-    options = [] if mode == "full" else ["--fast-from", "--long-period", "--resumable"]
+    options = (
+        []
+        if mode == "full"
+        else [
+            "--fast-to" if recipient else "--fast-from",
+            "--long-period",
+            "--resumable",
+        ]
+    )
     if mode == "large":
         options.append("--large-headers")
     rows = []
@@ -115,7 +131,7 @@ def run(cli, mode):
         ):
             request = {
                 "folder": "Support",
-                "from": TARGET,
+                "to" if recipient else "from": TARGET,
                 "since": since,
                 "before": before,
                 "limit": 32,
@@ -125,16 +141,29 @@ def run(cli, mode):
                 require(server.calls <= 7000)
                 data = io.TextIOWrapper(io.BytesIO(json.dumps(request).encode()))
                 stream = io.StringIO()
+                error = io.StringIO()
                 with (
                     patch("sys.stdin", data),
                     redirect_stdout(stream),
-                    redirect_stderr(io.StringIO()),
+                    redirect_stderr(error),
                 ):
                     code = cli.cli.main(
                         ["search", "--account", "support", "--config", "-", *options]
                     )
                 require(code in (0, 6))
+                combined = stream.getvalue() + error.getvalue()
+                require("hidden-test-value" not in combined)
+                if recipient:
+                    require(
+                        TARGET not in combined and "other@example.org" not in combined
+                    )
                 page = json.loads(stream.getvalue())
+                if recipient:
+                    require(
+                        all(
+                            row["matched_recipient"] == "to" for row in page["messages"]
+                        )
+                    )
                 require(bool(page["errors"]) == (code == 6))
                 server.skips += len(page["errors"])
                 rows.extend(page["messages"])
@@ -144,7 +173,9 @@ def run(cli, mode):
     expected = sorted(RARE, reverse=True) + ([2] if mode == "large" else [])
     require([int(r["id"].split(".")[3]) for r in rows] == expected)
     require(server.disconnected == server.simulate_loss)
-    require(server.skips == ({"large": 1, "interrupt": 3}.get(mode, 2)))
+    require(
+        server.skips == ({"large": 1, "interrupt": 3}.get(mode, 2)) + int(recipient)
+    )
     require(
         [r["headers_only"] for r in rows if "headers_only" in r]
         == ([True] if mode == "large" else [])
@@ -167,7 +198,8 @@ def run(cli, mode):
 
 
 if __name__ == "__main__":
-    require(len(sys.argv) == 2)
+    require(len(sys.argv) == 2 or sys.argv[2:] == ["--recipient"])
+    recipient = len(sys.argv) == 3
     # Load only the requested package. A Windows runtime also contains
     # native extensions for its own interpreter, not necessarily ours.
     init = (Path(sys.argv[1]) / "agent_mail" / "__init__.py").resolve(strict=True)
@@ -179,10 +211,10 @@ if __name__ == "__main__":
     import agent_mail.settings
 
     require(Path(agent_mail.__file__).resolve() == init)
-    control, total = run(agent_mail, "full")
+    control, total = run(agent_mail, "full", recipient)
     if agent_mail.VERSION != "1.12.0":
-        fast, used = run(agent_mail, "fast")
+        fast, used = run(agent_mail, "fast", recipient)
         require(control == fast and total >= used * 10)
-        run(agent_mail, "large")
-        recovered, _ = run(agent_mail, "interrupt")
+        run(agent_mail, "large", recipient)
+        recovered, _ = run(agent_mail, "interrupt", recipient)
         require(control == recovered)

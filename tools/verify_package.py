@@ -308,11 +308,33 @@ def exercise(base, package, previous, old_version, pwsh, unsupported):
                         "--diagnostics",
                         "--long-period",
                         "--fast-from",
+                        "--fast-to",
+                        "include_cc",
                         "--resumable",
                         "--large-headers",
                     )
                 ),
                 "Missing search options",
+            )
+        else:
+            rejected = subprocess.run(
+                [
+                    str(folder / "agent-mail.cmd"),
+                    "search",
+                    "--account",
+                    "history",
+                    "--config",
+                    "-",
+                ],
+                input=b'{"to":"person@example.org"}',
+                capture_output=True,
+                timeout=30,
+                cwd=base,
+                env=env,
+            )
+            require(
+                rejected.returncode == 2 and not rejected.stdout,
+                "Old client accepted recipient search",
             )
         draft = Path("examples/draft.json").read_bytes()
         reply = json.loads(
@@ -523,14 +545,13 @@ def exercise(base, package, previous, old_version, pwsh, unsupported):
     large_data["policy"]["allow_large_headers"] = True
     large_bytes = json.dumps(large_data).encode()
     large.write_bytes(large_bytes)
+    disabled = profile.with_name("disabled.json")
+    disabled_bytes = json.dumps(
+        large_data | {"policy": large_data["policy"] | {"allow_large_headers": False}}
+    ).encode()
+    disabled.write_bytes(disabled_bytes)
     for expected in (version, old_version):
         folder = check(expected)
-        disabled = profile.with_name("disabled.json")
-        disabled_bytes = json.dumps(
-            large_data
-            | {"policy": large_data["policy"] | {"allow_large_headers": False}}
-        ).encode()
-        disabled.write_bytes(disabled_bytes)
         for account_name in ("large", "disabled"):
             probe = json.loads(
                 run(folder, "doctor", "--account", account_name, "--history")
