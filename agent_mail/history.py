@@ -14,7 +14,15 @@ import json
 import re
 from datetime import date, timedelta
 
-from .settings import label, Problem, require, can_history, read_json, authorize_read
+from .settings import (
+    address,
+    label,
+    Problem,
+    require,
+    can_history,
+    read_json,
+    authorize_read,
+)
 
 MAX_UID = 2**32 - 1
 
@@ -254,12 +262,58 @@ def peek(client, uid, section, limit, *, draft=False):
     return raw, int(size), b"\\seen" in flags
 
 
-def metadata(client, profile, name, parts, *, large_headers=False):
+def recipient_contains(msg, field, target):
+    """Validate the entire requested field, even after a match."""
+    values = [v for k, v in msg.raw_items() if k.lower() == field]
+    if not values:
+        return False
+    try:
+        require(len(values) == 1)
+        value = re.sub(r"\r\n(?=[ \t])", "", values[0])
+        require(value.isascii() and not re.search(r"[\x00-\x08\x0a-\x1f\x7f\\]", value))
+        start = 0
+        quoted = False
+        found = False
+        count = 0
+        for i, char in enumerate(value + ","):
+            if char == '"':
+                quoted = not quoted
+            elif not quoted:
+                require(char not in ":;()")
+                if char == ",":
+                    count += 1
+                    item = value[start:i].strip(" \t")
+                    require(count <= 100 and 0 < len(item) <= 2048)
+                    # Reuse the single-mailbox checks including encoded names.
+                    single = parse_headers(
+                        b"From: " + item.encode("ascii") + b"\r\n\r\n"
+                    )
+                    candidate = address(sender_address(single))
+                    if candidate.casefold() == target.casefold():
+                        found = True
+                    start = i + 1
+        require(not quoted)
+        return found
+    except (
+        Problem,
+        ValueError,
+        TypeError,
+        AttributeError,
+        LookupError,
+        RecursionError,
+        IndexError,
+        MessageError,
+    ):
+        raise Skipped("invalid_recipient") from None
+
+
+def metadata(client, profile, name, parts, *, large_headers=False, recipient=None):
+    extra = " TO" if recipient else ""
     folder, validity, uid, since, before = parts
     head, size, seen = peek(
         client,
         uid,
-        "HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO)",
+        f"HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO{extra})",
         HEADER_LIMIT,
     )
     maximum = profile["policy"].get("max_message_bytes", 50 << 20)
@@ -350,9 +404,11 @@ def search(
     )
     obj = read_json(path)
     require(
-        set(obj) <= {"folder", "since", "before", "limit", "from", "subject", "cursor"}
+        set(obj)
+        <= {"folder", "since", "before", "limit", "from", "subject", "cursor", "to"}
     )
     require("cursor" not in obj or obj["cursor"])
+    recipient = address(obj.pop("to")) if "to" in obj else None
     cursor = obj.pop("cursor", "")
     require(isinstance(cursor, str))
     require(
@@ -393,6 +449,8 @@ def search(
     rule = config["filters"][0]
     require(not diagnostics or "from" in rule, "Для --diagnostics нужен фильтр from.")
     filters = [rule, config["limit"]]
+    if recipient:
+        filters.append(["to", recipient])
     if fast_from:
         require("from" in rule, "Для --fast-from нужен точный from.")
         filters.append("fast-from")
@@ -471,8 +529,13 @@ def search(
                     name,
                     (folder, validity, uid, since, before),
                     large_headers=large_headers,
+                    recipient=recipient,
                 )
                 if matches(rule, row["from"], row["subject"]):
+                    if recipient:
+                        if not recipient_contains(headers, "to", recipient):
+                            continue
+                        row["matched_recipient"] = "to"
                     out["messages"].append(row)
                 elif diagnostics and matches(
                     {"subject": rule.get("subject", "")}, "", row["subject"]

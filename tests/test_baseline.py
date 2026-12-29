@@ -144,6 +144,7 @@ class BaselineTests(unittest.TestCase):
                 {
                     "docs/history.md",
                     "docs/sender.md",
+                    "docs/architecture/adr/0008-recipient.md",
                     "docs/drafts.md",
                     "docs/ci.md",
                     "docs/architecture/adr/0005-check-drafts.md",
