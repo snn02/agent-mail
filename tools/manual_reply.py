@@ -65,7 +65,7 @@ def invoke(runtime, root, *args, data=None):
     )
     require(not result.returncode and not result.stderr)
     if args == ("--version",):
-        require(result.stdout.strip() == b"agent-mail 1.13.0")
+        require(result.stdout.strip() == b"agent-mail 1.14.0")
         return
     return json.loads(result.stdout, object_pairs_hook=unique)
 

@@ -398,3 +398,70 @@ class GuideTests(unittest.TestCase):
         self.assertEqual(session.uid.call_count, 4)
         self.assertTrue(all(c.args[0] == "search" for c in session.uid.call_args_list))
         self.smtp.assert_not_called()
+
+    def test_correspondence_two_projects(self):
+        text = (GUIDE / "safety.md").read_text("utf8")
+        skill = (ROOT / "skills/agent-mail/SKILL.md").read_text("utf8")
+        queries = re.findall(
+            r"^'(\{.*\})' \| & \$mail search --account demo --config -$", text, re.M
+        )
+        self.assertEqual(len(queries), 2)
+        for query in queries:
+            self.assertIn(query, skill)
+        incoming, outgoing = map(json.loads, queries)
+        self.assertEqual(incoming["from"], outgoing["to"])
+        self.assertEqual(incoming["folder"], "INBOX")
+        self.assertEqual(outgoing["folder"], "Sent")
+        self.assertNotIn("include_cc", outgoing)
+        profile = json.loads((self.accounts / "support.json").read_bytes())
+        demo = self.accounts / "demo.json"
+        session = self.imap.return_value.__enter__.return_value
+        session.login.return_value = ("OK", [b"ok"])
+        session.select.return_value = ("OK", [b"1"])
+        session.response.side_effect = lambda key: (key, [b"2"])
+        target = incoming["from"]
+
+        def reply(cmd, *args):
+            if cmd == "search":
+                self.assertEqual(len(args), 8)
+                return "OK", [b"1"]
+            self.assertEqual(cmd, "fetch")
+            self.assertIn("BODY.PEEK[HEADER.FIELDS", args[1])
+            self.assertNotIn("BCC", args[1])
+            if " TO" in args[1]:
+                head = "From: owner@example.org\r\nTo: " + direct
+                if " CC" in args[1]:
+                    head += "\r\nCc: " + target
+            else:
+                head = "From: " + target
+            return "OK", [
+                (b"1 (UID 1 FLAGS () RFC822.SIZE 500", (head + "\r\n\r\n").encode()),
+                b")",
+            ]
+
+        session.uid.side_effect = reply
+        for directory in (self.first, self.second):
+            os.chdir(directory)
+            profile["policy"]["allowed_read_folders"] = ["INBOX", "Sent"]
+            demo.write_text(json.dumps(profile), encoding="utf-8")
+            args = ("search", "demo", "--config", "-")
+            self.assertEqual(len(self.call(*args, data=incoming)["messages"]), 1)
+            session.select.assert_called_with('"INBOX"', readonly=True)
+            direct = target
+            rows = self.call(*args, data=outgoing)["messages"]
+            self.assertEqual([r["matched_recipient"] for r in rows], ["to"])
+            self.assertNotIn(target, str(rows))
+            self.assertNotIn("body", rows[0])
+            direct = "other@example.org"
+            self.assertFalse(self.call(*args, data=outgoing)["messages"])
+            session.select.assert_called_with('"Sent"', readonly=True)
+            row = self.call(*args, data=outgoing | {"include_cc": True})["messages"][0]
+            self.assertEqual(row["matched_recipient"], "cc")
+            self.assertNotIn("other@example.org", str(row))
+            self.assertNotIn("body", row)
+            profile["policy"]["allowed_read_folders"] = ["INBOX"]
+            demo.write_text(json.dumps(profile), encoding="utf-8")
+            self.imap.reset_mock()
+            self.secret.reset_mock()
+            self.call(*args, data=outgoing, code=2)
+            self.local_only()
