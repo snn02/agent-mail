@@ -230,3 +230,148 @@ class Recipient(unittest.TestCase):
         self.session.uid.side_effect = [("OK", [b"1"]), ("OK", [b""])]
         self.fast(expected=4)
         self.assertFalse(self.bodies)
+
+    span = {"since": "2024-01-01", "before": "2026-01-01"}
+
+    def resume(self, expected=0, **changes):
+        return self.fast(
+            "--resumable", "--long-period", expected=expected, **(self.span | changes)
+        )
+
+    def test_diagnostics(self):
+        self.fake(
+            {
+                1: self.sample("To: hidden-test-value@example.org"),
+                2: self.sample("Cc: " + self.target),
+                3: self.sample("To: hidden-test-value"),
+                4: self.sample("To: " + self.target),
+                5: self.sample("To: hidden-test-value", "different"),
+                6: self.sample("To: other@example.org").replace(b"user@", b"someone@"),
+            }
+        )
+        out = self.fast(
+            "--diagnostics",
+            expected=6,
+            subject="Report",
+            **{"from": "user@example.org"},
+        )
+        self.assertEqual(
+            out["diagnostics"],
+            dict(
+                missing_recipient=1,
+                different_recipient=1,
+                invalid_recipient=1,
+                missing_from=0,
+                different_from=1,
+                invalid_from=0,
+            ),
+        )
+        page = self.fast("--diagnostics", expected=6, include_cc=True, subject="Report")
+        self.assertEqual(
+            page["diagnostics"],
+            dict(missing_recipient=0, different_recipient=2, invalid_recipient=1),
+        )
+        self.assertEqual(len(page["messages"]), 2)
+        self.assertFalse((self.path.parents[1] / "receipts.sqlite3").exists())
+
+    def test_filter_binding(self):
+        self.fake(
+            {i: self.sample("To: " + self.target) for i in [1, 2]},
+            allow_large_headers=True,
+        )
+        for query in (self.search, self.resume):
+            cursor = query(to=self.target, limit=1)["cursor"]
+            self.assertNotIn(self.target, cursor)
+            self.password.reset_mock()
+            query(expected=2, cursor=cursor, to="other@example.org", limit=1)
+            query(expected=2, cursor=cursor, to=self.target, include_cc=True, limit=1)
+            self.fast(expected=2, cursor=cursor, limit=1)
+            self.password.assert_not_called()
+        self.fast(
+            "--resumable",
+            "--long-period",
+            "--large-headers",
+            expected=2,
+            cursor=cursor,
+            limit=1,
+            **self.span,
+        )
+        self.fake()
+        self.resume(2, limit=1, cursor=cursor)
+        self.password.assert_not_called()
+
+    def test_header_only(self):
+        raw = self.sample("To: " + self.target).ljust((2 << 20) + 1, b" ")
+        self.fake({1: raw}, allow_large_headers=True)
+        self.assertEqual(
+            self.fast("--diagnostics", expected=6)["diagnostics"]["message_too_large"],
+            1,
+        )
+        row = self.fast("--large-headers")["messages"][0]
+        self.assertTrue(row["headers_only"])
+        self.call("get", "--id", row["id"], expected=4)
+        self.assertFalse(self.bodies)
+
+    def test_midpage_and_logout(self):
+        item = self.sample("To: " + self.target)
+        self.fake({1: item, 2: OSError("hidden-test-value"), 3: item})
+        partial = self.resume(6)
+        self.items[2] = item
+        self.session.uid.reset_mock()
+        self.imap.return_value.__exit__.side_effect = OSError("hidden-test-value")
+        page = self.resume(6, cursor=partial["cursor"])
+        self.assertEqual(
+            [r["id"].split(".")[3] for r in partial["messages"] + page["messages"]],
+            ["3", "2", "1"],
+        )
+        self.assertFalse(
+            any(c.args[:2] == ("fetch", "3") for c in self.session.uid.call_args_list)
+        )
+        self.items.clear()
+        tail = self.resume(6, cursor=page["cursor"])
+        self.assertFalse(tail["more"] or tail["cursor"] or tail["messages"])
+
+    def test_empty_interval_then_failure(self):
+        import json
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest.mock import patch
+        from agent_mail.cli import main
+
+        self.fake({1: self.sample("To: " + self.target)})
+        self.excluded = {1}
+        first = self.resume()
+        self.assertTrue(first["more"])
+        self.assertFalse(first["messages"])
+        data = self.span | {"cursor": first["cursor"], "to": self.target}
+        self.session.uid.side_effect = OSError("hidden-test-value")
+        err, out = io.StringIO(), io.StringIO()
+        with (
+            patch("sys.stdin", io.TextIOWrapper(io.BytesIO(json.dumps(data).encode()))),
+            redirect_stderr(err),
+            redirect_stdout(out),
+        ):
+            self.assertEqual(
+                main(
+                    [
+                        "search",
+                        "--account",
+                        "test",
+                        "--config",
+                        "-",
+                        "--fast-to",
+                        "--long-period",
+                        "--resumable",
+                    ]
+                ),
+                4,
+            )
+        self.assertFalse(out.getvalue())
+        self.assertNotIn("hidden-test-value", err.getvalue())
+        cursor = json.loads(err.getvalue())["cursor"]
+        self.assertEqual(cursor, first["cursor"])
+        self.excluded.clear()
+        self.session.uid.side_effect = self.transport
+        page = self.resume(cursor=cursor)
+        self.assertEqual(len(page["messages"]), 1)
+        self.assertFalse(page["more"] or self.bodies)
