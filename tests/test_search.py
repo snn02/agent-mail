@@ -358,7 +358,7 @@ class Search(unittest.TestCase):
                 1: target,
                 2: target + b"x" * (2 << 20),
                 3: b"Subject: " + b"private" * 3000 + b"\r\n\r\n",
-                4: b"From: private@example.org\r\nmalformed\r\n\r\n",
+                4: b"From: hidden-test-value@example.org\r\nmalformed\r\n\r\n",
                 5: target.replace(b"user@", b"private@"),
             }
         )
@@ -381,7 +381,7 @@ class Search(unittest.TestCase):
         self.assertEqual(len(out["errors"]), 3)
         self.assertNotIn("private", str(out))
         self.assertFalse(self.bodies)
-        self.items[1] = OSError("private")
+        self.items[1] = OSError("hidden-test-value")
         self.items[5] = target
         page = self.call(
             "search",
@@ -395,3 +395,12 @@ class Search(unittest.TestCase):
         self.assertEqual(sum(page["diagnostics"].values()), 3)
         self.assertNotIn("private", str(page))
         self.assertFalse(self.bodies)
+
+    def test_empty_not_oversized(self):
+        self.fake({1: b""})
+        out = self.call(
+            "search", "--config", "-", "--diagnostics", expected=6, data=self.rule
+        )
+        self.assertEqual(out["diagnostics"]["invalid_size"], 1)
+        self.assertNotIn("message_too_large", out["diagnostics"])
+        self.assertFalse(out["messages"] or self.bodies)

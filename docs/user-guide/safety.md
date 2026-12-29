@@ -75,6 +75,7 @@ $mail = Join-Path $env:LOCALAPPDATA 'agent-mail\bin\agent-mail.cmd'
 
 | Поле | Что произошло |
 | --- | --- |
+| invalid_size | Сервер сообщил нулевой размер письма |
 | message_too_large | Письмо превышает допустимый размер |
 | headers_too_large | Выбранные заголовки превышают 16 КиБ |
 | header_parse_error | Не удалось разобрать заголовки |

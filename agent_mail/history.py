@@ -240,7 +240,9 @@ def metadata(client, profile, name, parts, *, large_headers=False):
         HEADER_LIMIT,
     )
     maximum = profile["policy"].get("max_message_bytes", 50 << 20)
-    if not 0 < size <= maximum or (
+    if size == 0:
+        raise Skipped("invalid_size")
+    if size > maximum or (
         size > HISTORY_MAX
         and not (large_headers and profile["policy"].get("allow_large_headers"))
     ):
