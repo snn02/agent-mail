@@ -127,7 +127,8 @@ class ReportTest(unittest.TestCase):
 
     def test_incomplete_headers_do_not_fetch(self):
         for raw in incomplete():
-            self.mail.raw = raw + b"\r\n\r\nprivate"
+            # Mailbox returns bytes before the LF-only separator.
+            self.mail.raw = raw + b"\n\nprivate"
             for cmd in ("preview", "read"):
                 result = self.call(
                     cmd, "--config", "-", data={"from": USER}, expected=6
