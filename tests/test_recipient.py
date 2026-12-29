@@ -375,3 +375,231 @@ class Recipient(unittest.TestCase):
         page = self.resume(cursor=cursor)
         self.assertEqual(len(page["messages"]), 1)
         self.assertFalse(page["more"] or self.bodies)
+
+    def test_recipient_error_categories(self):
+        target = self.target
+        samples = {
+            "duplicate_field": "To: "
+            + target
+            + "\r\nTo: hidden-test-value@example.org",
+            "comment": "To: " + target + " (hidden-test-value)",
+            "group_syntax": "To: Team: " + target + ";",
+            "direct_utf8": "To: Иван <" + target + ">",
+            "invalid_bytes": b"To: bad\xff <hidden-test-value@example.org>",
+            "unclosed_quote": "To: " + target + ', "hidden-test-value',
+            "item_limit": "To: " + ("x" * 2049),
+            "list_limit": "To: " + ",".join([target] * 101),
+            "empty_item": "To: " + target + ",",
+            "repeated_address": 'To: "' + target + '" <' + target + ">",
+            "multiple_at": 'To: "hidden-test-value@example.org" <' + target + ">",
+            "encoded_at": "To: =?utf-8?q?hidden-test-value=40example.org?= <"
+            + target
+            + ">",
+            "mailbox": "To: " + target + ", hidden-test-value",
+            "control": "To: \x01hidden-test-value",
+            "escape": r"To: hidden-test-value\test",
+        }
+        items = {
+            i: self.sample(s)
+            if isinstance(s, str)
+            else s + b"\r\n" + self.message("test")
+            for i, s in enumerate(samples.values(), 1)
+        }
+        self.fake(items)
+        for flags in ([], ["--fast-to"]):
+            result = self.call(
+                "search",
+                "--config",
+                "-",
+                "--diagnostics",
+                *flags,
+                data={"to": target},
+                expected=6,
+            )
+            self.assertEqual(result["recipient_errors"], dict.fromkeys(samples, 1))
+            self.assertEqual(result["diagnostics"]["invalid_recipient"], len(samples))
+            self.assertEqual(len(result["errors"]), len(samples))
+            self.assertFalse(result["messages"])
+        self.assertNotIn("recipient_errors", self.search(to=target, expected=6))
+        self.assertFalse(self.bodies)
+        for c in self.session.uid.call_args_list:
+            if c.args[0] == "fetch":
+                self.assertIn("IN-REPLY-TO TO)]", c.args[2])
+
+    def test_first_reason_only_and_clean_page(self):
+        self.fake(
+            {
+                1: self.sample("To: " + self.target + "\r\nCc: broken"),
+                2: self.sample("To: group: hidden-test-value;\r\nCc: broken"),
+            }
+        )
+        self.assertNotIn("recipient_errors", self.fast("--diagnostics", subject="none"))
+        page = self.fast("--diagnostics", include_cc=True, expected=6)
+        self.assertEqual(page["recipient_errors"], {"mailbox": 1, "group_syntax": 1})
+        self.assertFalse(page["messages"])
+        self.assertEqual(page["diagnostics"]["invalid_recipient"], 2)
+        self.assertFalse(self.bodies)
+
+    @staticmethod
+    def encoded_name(name, addr="person@example.org"):
+        from base64 import b64encode
+
+        value = b64encode(name.encode()).decode()
+        return f"=?utf-8?B?{value}?= <{addr}>"
+
+    def test_confirmed_repeat(self):
+        names = [
+            f"Иван ({self.target})",
+            f"Иван <{self.target}>",
+            f"Иван {self.target}",
+            self.target,
+            f"Иван ({self.target.upper()})",
+            f"'{self.target}'",
+        ]
+        for name in names:
+            field = self.encoded_name(name)
+            with self.subTest(name=name):
+                self.fake({1: self.sample("To: " + field)})
+                rows = self.search(to=self.target)["messages"]
+                self.assertEqual([r["matched_recipient"] for r in rows], ["to"])
+                self.assertEqual(self.fast("--diagnostics")["messages"], rows)
+                self.assertNotIn(self.target, str(rows))
+                self.assertFalse(self.search(to="other@example.org")["messages"])
+        self.assertFalse(self.bodies)
+
+    def test_disagree_or_ambiguous_never_matches(self):
+        target = self.target
+        for label in (
+            "Иван <other@example.org>",
+            "x" + target,
+            target + ".test",
+            target + " " + target,
+            "Иван\u202e " + target,
+            "Иван\r\n " + target,
+            "Иван, " + target,
+            "Имя @ Отдел",
+            "Кто <" + target + "> ещё",
+            "Кто (hidden-test-value@example.org)",
+        ):
+            bad = self.encoded_name(label)
+            self.fake(
+                {
+                    1: self.sample("To: " + target + ", " + bad),
+                    2: self.sample("To: " + target + "\r\nCc: " + bad),
+                    3: self.sample("To: " + bad),
+                }
+            )
+            for flags in ([], ["--fast-to"]):
+                result = self.call(
+                    "search",
+                    "--config",
+                    "-",
+                    "--diagnostics",
+                    *flags,
+                    data={"to": target, "include_cc": True},
+                    expected=6,
+                )
+                self.assertFalse(result["messages"])
+                self.assertEqual(result["diagnostics"]["invalid_recipient"], 3)
+                self.assertEqual(sum(result["recipient_errors"].values()), 3)
+            self.assertFalse(self.bodies)
+
+    def test_folded_encoded_repeat_and_limits(self):
+        target = self.target
+        q = "=?UTF-8?Q?Example_=28person=40example.org=29?="
+        folded = q + "\r\n <" + target + ">"
+        self.fake(
+            {
+                1: self.sample("To: other@example.org\r\nCc: " + folded),
+                2: self.sample("To: " + folded + ",\r\n hidden-test-value@example.org"),
+                3: self.sample("To: " + folded + "\r\nTo: " + target),
+                4: self.sample("To: " + folded + ", bad"),
+                5: self.sample("To: " + q),
+                6: self.sample(
+                    "To: " + q.replace("UTF-8", "unknown") + " <" + target + ">"
+                ),
+            }
+        )
+        out = self.fast("--diagnostics", expected=6, include_cc=True)
+        self.assertEqual(
+            [r["matched_recipient"] for r in out["messages"]], ["to", "cc"]
+        )
+        self.assertEqual(len(out["errors"]), 4)
+        self.assertFalse(self.bodies)
+
+    def test_quoted_words_and_from_remains_strict(self):
+        from agent_mail.inbox import parse_headers, sender_address
+
+        name, tail = self.encoded_name("Иван (" + self.target + ")").split(" ", 1)
+        quoted = '"' + name + '" ' + tail
+        wrong = self.encoded_name("Иван (hidden-test-value@example.org)").split(" ", 1)[
+            0
+        ]
+        conflict = '"' + wrong + '" ' + tail
+        self.fake(
+            {
+                1: self.sample("To: " + quoted),
+                2: self.sample("To: other@example.org\r\nCc: " + quoted),
+                3: self.sample("To: " + quoted + "\r\nCc: " + quoted),
+            }
+        )
+        for copies, expected in ((False, ["to", "to"]), (True, ["both", "cc", "to"])):
+            local = self.call(
+                "search",
+                "--config",
+                "-",
+                "--diagnostics",
+                data={"to": self.target, "include_cc": copies},
+            )
+            fast = self.fast("--diagnostics", include_cc=copies)
+            self.assertEqual(
+                [r["matched_recipient"] for r in local["messages"]], expected
+            )
+            self.assertEqual(local["messages"], fast["messages"])
+            for page in (local, fast):
+                self.assertNotIn("recipient_errors", page)
+                self.assertNotIn(self.target, str(page))
+        self.fake(
+            {
+                1: self.sample("To: " + quoted + "\r\nCc: " + conflict),
+                2: self.sample("To: " + quoted + ", " + conflict),
+            }
+        )
+        for flags in ([], ["--fast-to"]):
+            page = self.call(
+                "search",
+                "--config",
+                "-",
+                "--diagnostics",
+                *flags,
+                data={"to": self.target, "include_cc": True},
+                expected=6,
+            )
+            self.assertFalse(page["messages"])
+            self.assertEqual(page["recipient_errors"], {"encoded_at": 2})
+        self.assertFalse(self.bodies)
+        raw = ("From: " + quoted + "\r\n\r\n").encode()
+        self.assertEqual(sender_address(parse_headers(raw)), "")
+
+    def test_error_details_stay_off_cursor(self):
+        self.fake(
+            {
+                1: self.sample("To: " + self.target),
+                34: self.sample(
+                    "To: " + self.encoded_name("hidden-test-value@example.org")
+                ),
+            }
+        )
+        page = self.call(
+            "search",
+            "--config",
+            "-",
+            "--diagnostics",
+            data={"to": self.target},
+            expected=6,
+        )
+        self.assertTrue(page["more"])
+        self.assertEqual(page["recipient_errors"], {"encoded_at": 1})
+        self.assertNotIn("encoded_at", page["cursor"])
+        self.assertFalse((self.path.parents[1] / "receipts.sqlite3").exists())
+        self.assertFalse((self.path.parents[1] / "drafts.sqlite3").exists())
