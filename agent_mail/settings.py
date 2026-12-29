@@ -202,6 +202,7 @@ def read_policy(obj):
         <= {
             "allowed_read_folders",
             "allow_raw_messages",
+            "allow_attachments",
             "allow_history",
             "draft_folder",
             "limit",
@@ -217,6 +218,7 @@ def read_policy(obj):
     obj["allowed_read_folders"] = names
     require(type(obj.setdefault("allow_raw_messages", False)) is bool)
     require(type(obj.get("allow_history", False)) is bool)
+    require(type(obj.get("allow_attachments", False)) is bool)
     if "draft_folder" in obj:
         wire = folder_name(obj["draft_folder"])
         require(wire != "INBOX" and "*" not in wire and "%" not in wire)
@@ -311,6 +313,18 @@ def query(obj):
         "Неизвестный фильтр.",
     )
     return obj
+
+
+RAW_WARNING = (
+    "Оригиналы писем могут содержать вложения даже при запрете отдельного скачивания."
+)
+
+
+def can_attach(profile):
+    return (
+        can_history(profile)
+        and profile["policy"].get("allow_attachments", False) is True
+    )
 
 
 def can_history(profile):

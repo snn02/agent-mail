@@ -1,0 +1,242 @@
+"""Download an explicitly named MIME part from bounded history on Windows."""
+
+import base64
+import ctypes
+from contextlib import ExitStack
+import hashlib
+import os
+import re
+import stat
+import tempfile
+from email import policy
+from email.errors import MessageError
+from email.parser import BytesParser
+from pathlib import Path, PureWindowsPath
+
+from . import history
+from .inbox import mailbox
+from .settings import Problem, require, can_attach
+
+BAD = "Не удалось безопасно разобрать вложения письма."
+PATH_ERROR = "Укажите новый файл в существующей локальной папке проекта без ссылок."
+EXISTS = "Файл уже существует. Выберите другое имя."
+
+
+def filename_ok(value):
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= 255
+        and value.isprintable()
+        and value == value.strip()
+        and not re.search(r'[\\/:*?"<>|]', value)
+        and not value.endswith(".")
+        and not re.fullmatch(
+            r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]) *(?:\..*)?",
+            value,
+            re.I,
+        )
+    )
+
+
+def destination(value):
+    require(
+        value and not PureWindowsPath(value).anchor and not value.endswith(("/", "\\")),
+        PATH_ERROR,
+    )
+    items = PureWindowsPath(value).parts
+    require(items and all(filename_ok(i) for i in items), PATH_ERROR)
+    path = Path.cwd().joinpath(*items)
+    if os.name == "nt":
+        require(
+            len(path.drive) == 2
+            and ctypes.windll.kernel32.GetDriveTypeW(path.anchor) in (2, 3, 6),
+            PATH_ERROR,
+        )
+    for folder in reversed(path.parents):
+        info = folder.lstat()
+        require(
+            stat.S_ISDIR(info.st_mode)
+            and not getattr(info, "st_file_attributes", 0)
+            & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+            PATH_ERROR,
+        )
+    if os.path.lexists(path):
+        raise Problem(EXISTS)
+    return path
+
+
+def pin_directories(stack, path):
+    # Keep subdirectories from being renamed or turned into junctions during save.
+    if os.name != "nt":
+        return
+    from ctypes import wintypes as w
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = [
+        w.LPCWSTR,
+        w.DWORD,
+        w.DWORD,
+        w.LPVOID,
+        w.DWORD,
+        w.DWORD,
+        w.HANDLE,
+    ]
+    create.restype = w.HANDLE
+    close = kernel.CloseHandle
+    close.argtypes = [w.HANDLE]
+    current = Path.cwd()
+    for part in path.parent.relative_to(current).parts:
+        current = current / part
+        # FILE_SHARE_READ, OPEN_EXISTING, BACKUP_SEMANTICS | OPEN_REPARSE_POINT
+        handle = create(str(current), 0, 1, None, 3, 0x02200000, None)
+        if handle == w.HANDLE(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        stack.callback(close, handle)
+        require(
+            not current.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+            PATH_ERROR,
+        )
+
+
+def publish(value, data):
+    with ExitStack() as stack:
+        path = destination(value)
+        pin_directories(stack, path)
+        write_new(value, data)
+
+
+def write_new(value, data):
+    # Stage only complete decoded bytes in the same directory. Never replace.
+    path = destination(value)
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+            temp = Path(f.name)
+            if f.write(data) != len(data):
+                raise OSError
+            f.flush()
+            os.fsync(f.fileno())
+        require(destination(value) == path, PATH_ERROR)
+        if os.name == "nt":
+            os.rename(temp, path)  # On Windows rename fails if the destination exists.
+            temp = None
+        else:
+            os.link(temp, path)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
+def validate(condition):
+    if not condition:
+        raise Problem(BAD, 4)
+
+
+def candidates(raw):
+    root = BytesParser(policy=policy.default).parsebytes(raw)
+    files = {}
+    pending = [(root, 0)]
+    count = 0
+    while pending:
+        part, depth = pending.pop()
+        count += 1
+        validate(depth <= 16 and count <= 256 and not part.defects)
+        for key in ("Content-Disposition", "Content-Type", "Content-Transfer-Encoding"):
+            values = part.get_all(key, [])
+            validate(len(values) <= 1 and not any(h.defects for h in values))
+            if values and key != "Content-Transfer-Encoding":
+                # Keep the pairs: converting to a mapping can hide case variants.
+                keys = [
+                    k.casefold() for k, _ in part.get_params(header=key, failobj=[])[1:]
+                ]
+                validate(len(keys) == len(set(keys)))
+        if part.get_content_maintype() == "message":
+            continue
+        disposition = part.get_content_disposition()
+        if part.is_multipart():
+            if disposition is None and not part.get_filename():
+                pending.extend(
+                    (child, depth + 1) for child in reversed(list(part.iter_parts()))
+                )
+            continue
+        if disposition != "attachment":
+            continue
+        name = part.get_filename()
+        if name is None:
+            continue
+        declared = part.get_param("filename", header="Content-Disposition")
+        fallback = part.get_param("name", header="Content-Type")
+        validate(
+            filename_ok(name)
+            and all(v is None or v == name for v in (declared, fallback))
+        )
+        files.setdefault(name, []).append(part)
+    return files
+
+
+def decode(part):
+    encoding = str(part.get("Content-Transfer-Encoding", "7bit")).strip().lower()
+    validate(encoding in {"base64", "quoted-printable", "8bit", "7bit", "binary"})
+    if encoding == "base64":
+        raw = part.get_payload().encode("ascii")
+        compact = re.sub(rb"[ \t\r\n]", b"", raw)
+        data = base64.b64decode(compact, validate=True)
+        validate(base64.b64encode(data) == compact)
+    else:
+        if encoding == "quoted-printable":
+            validate(not re.search(r"=(?![0-9A-Fa-f]{2}|\r?\n)", part.get_payload()))
+        data = part.get_payload(decode=True)
+        validate(isinstance(data, bytes) and (encoding != "7bit" or data.isascii()))
+    validate(not part.defects)
+    return data
+
+
+def extract(raw, name):
+    try:
+        files = candidates(raw)
+        found = files.get(name, [])
+        if not found:
+            raise Problem("Вложение с точным именем не найдено.", 4)
+        if len(found) > 1:
+            raise Problem("Несколько вложений с таким именем. Файл не сохранён.", 4)
+        return decode(found[0])
+    except (
+        ValueError,
+        TypeError,
+        AttributeError,
+        LookupError,
+        RecursionError,
+        MessageError,
+        OverflowError,
+    ):
+        raise Problem(BAD, 4) from None
+
+
+def load(profile, account, parts):
+    with mailbox(profile) as client:
+        row, _ = history.selected_metadata(client, profile, account, parts)
+        raw, size, _ = history.peek(client, parts[2], "", row["size"])
+        history.expect(size == row["size"])
+    return raw
+
+
+def run(profile, args):
+    require(can_attach(profile), "Нужны разрешения истории и скачивания вложений.")
+    history.authorized_folders(profile)
+    parts = history.resolve(profile, args.account, args.id)
+    require(filename_ok(args.name), "Укажите точное имя вложения без пути.")
+    try:
+        destination(args.out)
+    except OSError:
+        raise Problem(PATH_ERROR, 1) from None
+    data = extract(load(profile, args.account, parts), args.name)
+    try:
+        publish(args.out, data)
+    except FileExistsError:
+        raise Problem(EXISTS) from None
+    except OSError:
+        raise Problem(
+            "Не удалось сохранить файл. Проверьте путь, место и права.", 1
+        ) from None
+    return {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
