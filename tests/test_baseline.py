@@ -25,6 +25,7 @@ class BaselineTests(unittest.TestCase):
                 "test_attachments",
                 "test_sender",
                 "test_history",
+                "test_search",
                 "test_mixed",
                 "test_manual_reply",
             }

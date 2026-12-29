@@ -11,6 +11,7 @@ SUITES = (
     "test_sender",
     "test_mixed",
     "test_history",
+    "test_search",
     "test_manual_reply",
 )
 
