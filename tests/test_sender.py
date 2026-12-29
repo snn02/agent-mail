@@ -21,6 +21,11 @@ GOOD = [
     '"=?windows-1251?q?=DF?=" <user@example.org>',
     '"=?utf-8?q?=D0=AF?=\r\n =?UTF-8?B?0YA=?="\r\n <user@example.org>',
 ]
+AMBIGUOUS = (
+    "Team: user@example.org;",
+    "user@example.org\r\nFrom: other@example.org",
+    '"other@example.org" <user@example.org>',
+)
 BAD = [
     "",
     "broken@",
@@ -107,7 +112,7 @@ class SearchTest(unittest.TestCase):
         self.fake(
             {
                 i: replace_sender(self.message("Report"), value)
-                for i, value in enumerate((QUOTED, BAD[3], BAD[5], BAD[6]), 1)
+                for i, value in enumerate((QUOTED, *AMBIGUOUS), 1)
             }
         )
         query = {"from": USER.upper()}
@@ -145,7 +150,7 @@ class ReportTest(unittest.TestCase):
             "filters": [{"id": "daily", "from": USER, "subject": "отчёт"}],
             "select": "daily",
         }
-        for value in (BAD[3], BAD[5], BAD[6], QUOTED.replace("user@", "other@")):
+        for value in (*AMBIGUOUS, QUOTED.replace("user@", "other@")):
             self.mail.raw = replace_sender(source, value)
             self.assertFalse(self.call("read", "--config", "-", data=query)["messages"])
         self.mail.raw = replace_sender(source, QUOTED)
@@ -174,7 +179,7 @@ class ReplyTest(unittest.TestCase):
     def test_explicit_recipient(self):
         data = self.sample()
         raw = self.items[7]
-        for value in (QUOTED, BAD[3], BAD[5], BAD[6]):
+        for value in (QUOTED, *AMBIGUOUS):
             self.items[7] = replace_sender(raw, value)
             out = self.draft("preview", data)
             self.assertEqual(out["source"]["from"], USER if value == QUOTED else "")

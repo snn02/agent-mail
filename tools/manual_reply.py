@@ -1,6 +1,7 @@
 """Owner-run Windows pilot. Never invoked by the CLI or by automated tests."""
 
 import hashlib
+from datetime import date, timedelta
 import io
 import json
 import os
@@ -86,16 +87,27 @@ def exercise(call, address, marker):
     )
     print("Тема:", subject)
     print("Текст: Проверка черновика.")
-    print("Поместите только это письмо в пустую папку AgentMailTest на верхнем уровне.")
-    print("Не используйте папку с другими письмами. Закройте программу для отмены.")
+    print("Поместите письмо в AgentMailTest. Допустимы только тестовые письма.")
+    print("Поиск проверит заголовки писем за сегодня. Для отмены нажмите Enter.")
     if input("Разрешить поиск этого письма? Введите FIND: ") != "FIND":
         return
+    today = date.today()
     found = call(
         "search",
+        "--diagnostics",
         "--config",
         "-",
-        data={"folder": SOURCE, "subject": subject, "from": address, "limit": 2},
+        data={
+            "folder": SOURCE,
+            "subject": subject,
+            "from": address,
+            "limit": 2,
+            "since": str(today),
+            "before": str(today + timedelta(days=1)),
+        },
     )
+    counts = found["diagnostics"]
+    require(counts["missing_from"] == 0 and counts["invalid_from"] == 0)
     require(not found["more"] and not found["errors"] and len(found["messages"]) == 1)
     original = found["messages"][0]
     require(
