@@ -299,6 +299,11 @@ def exercise(base, package, previous, old_version, pwsh, unsupported):
         folder = home / "bin"
         require(run(folder, "--version") == "agent-mail " + expected, "Wrong version")
         require("send" in run(folder, "--help"), "Invalid help")
+        if expected == version:
+            require(
+                "--diagnostics" in run(folder, "search", "--help"),
+                "Missing search diagnostics",
+            )
         draft = Path("examples/draft.json").read_bytes()
         reply = json.loads(
             run(folder, "send", "--account", "test", "--draft", "-", data=draft)
@@ -374,45 +379,12 @@ def exercise(base, package, previous, old_version, pwsh, unsupported):
     backup = home / "backup"
     install(package)
     check(version)
-    # Test the archive's embedded code and examples using only the tracked tests.
     subprocess.run(
-        [
-            str(active / "runtime/python.exe"),
-            "-I",
-            "-B",
-            "-m",
-            "unittest",
-            "discover",
-            "-s",
-            "tests",
-            "-p",
-            "test_guide.py",
-            "-v",
-        ],
+        [str(active / "runtime/python.exe"), "-I", "-B", "tools/package_suites.py"],
         env=dict(env, GUIDE_TEST_ROOT=str(active)),
         check=True,
-        timeout=120,
+        timeout=180,
     )
-    print("Guide examples, links, restrictions and simulated preview passed")
-    subprocess.run(
-        [
-            str(active / "runtime/python.exe"),
-            "-I",
-            "-B",
-            "-m",
-            "unittest",
-            "discover",
-            "-s",
-            "tests",
-            "-p",
-            "test_attachments.py",
-            "-v",
-        ],
-        env=env,
-        check=True,
-        timeout=120,
-    )
-    print("Attachment tests using packaged client passed")
 
     def check_files():
         help_text = run(active, "send", "--help")

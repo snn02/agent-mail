@@ -14,6 +14,38 @@ spec.loader.exec_module(package)
 
 
 class BaselineTests(unittest.TestCase):
+    def test_incomplete_package_checks(self):
+        path = Path(__file__).resolve().parents[1] / "tools/package_suites.py"
+        spec = importlib.util.spec_from_file_location("package_suites", path)
+        suites = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(suites)
+        self.assertTrue(
+            {
+                "test_guide",
+                "test_attachments",
+                "test_sender",
+                "test_history",
+                "test_mixed",
+                "test_manual_reply",
+            }
+            <= set(suites.SUITES)
+        )
+        runner = unittest.TextTestRunner(stream=io.StringIO())
+
+        def skipped():
+            raise unittest.SkipTest("fixture")
+
+        for cases in ([], [skipped], [lambda: self.fail("fixture")]):
+            suite = unittest.TestSuite(
+                unittest.FunctionTestCase(case) for case in cases
+            )
+            with self.assertRaises(SystemExit):
+                suites.run_suite("fixture", suite, runner)
+        suite = unittest.TestSuite([unittest.FunctionTestCase(lambda: None)])
+        with patch.object(runner, "run", return_value=unittest.TestResult()):
+            with self.assertRaises(SystemExit):
+                suites.run_suite("partial", suite, runner)
+
     def test_upgrade_versions(self):
         self.assertEqual(
             package.BASELINE,
