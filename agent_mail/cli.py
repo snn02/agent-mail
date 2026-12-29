@@ -121,10 +121,15 @@ def parse(argv):
         if name in ("preview", "read"):
             p.add_argument("--config", help="файл JSON с фильтрами или - для stdin")
         if name == "attachment":
-            p.add_argument("--name", required=True, help="точное имя файла в письме")
+            group = p.add_mutually_exclusive_group(required=True)
+            group.add_argument(
+                "--list",
+                action="store_true",
+                help="показать только имена вложений и признак неоднозначности",
+            )
+            group.add_argument("--name", help="точное имя файла в письме")
             p.add_argument(
                 "--out",
-                required=True,
                 help="новый файл относительно текущей папки проекта",
             )
         if name in ("get", "thread", "attachment"):

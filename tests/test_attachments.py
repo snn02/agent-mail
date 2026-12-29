@@ -69,6 +69,50 @@ class AttachmentTests(unittest.TestCase):
             expected=code,
         )
 
+    def listing(self, code=0):
+        return self.call("attachment", "--id", self.key, "--list", expected=code)
+
+    def test_list(self):
+        self.init((NAME, "second.pdf", NAME))
+        self.assertEqual(
+            self.listing(),
+            {
+                "attachments": [
+                    {"name": NAME, "ambiguous": True},
+                    {"name": "second.pdf", "ambiguous": False},
+                ]
+            },
+        )
+        self.assertFalse(list(self.other.iterdir()))
+        self.assertFalse(list(self.path.parents[1].glob("*.sqlite3")))
+        self.init(())
+        self.assertEqual(self.listing(), {"attachments": []})
+        self.init(("../no",))
+        self.listing(4)
+        self.init(tuple(f"{i}.zip" for i in range(101)))
+        self.listing(4)
+
+    def test_list_guards(self):
+        self.init()
+        for args in (
+            [],
+            ["--name", NAME],
+            ["--list", "--out", OUTPUT],
+            ["--list", "--name", NAME],
+        ):
+            self.call("attachment", "--id", self.key, *args, expected=2)
+        for settings in (
+            {"allow_history": True, "allow_raw_messages": True},
+            {"allow_attachments": True},
+        ):
+            self.use_profile(policy=settings)
+            self.listing(2)
+        self.imap.assert_not_called()
+        self.init()
+        self.excluded.add(2)
+        self.listing(4)
+        self.assertFalse(self.bodies)
+
     def test_roundtrip(self):
         for raw in (False, True):
             self.init(("other.bin", NAME), allow_raw_messages=raw)
