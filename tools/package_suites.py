@@ -13,6 +13,8 @@ SUITES = (
     "test_history",
     "test_search",
     "test_recipient",
+    "test_summary",
+    "test_summary_process",
     "test_manual_reply",
 )
 
