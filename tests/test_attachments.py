@@ -284,6 +284,27 @@ class AttachmentTests(unittest.TestCase):
         self.assertEqual(Path(OUTPUT).read_bytes(), b"existing")
         self.assertEqual(list(self.other.iterdir()), [Path(OUTPUT).absolute()])
 
+    def test_standard_with_inline_and_duplicate_name(self):
+        self.init((NAME, "preview.png"))
+        part = self.msg.get_payload(2)
+        part.replace_header("Content-Disposition", 'inline; filename="preview.png"')
+        self.items[2] = self.msg.as_bytes()
+        self.assertEqual(
+            self.listing(), {"attachments": [{"name": NAME, "ambiguous": False}]}
+        )
+        self.save()
+        previous = Path(OUTPUT).read_bytes()
+        self.save(2)
+        self.assertEqual(Path(OUTPUT).read_bytes(), previous)
+        self.assertEqual(self.bodies, [2, 2])
+
+    def test_standard_parameter_and_continuation_agree(self):
+        header = (
+            b"Content-Type: application/zip; name*=utf-8''%D0%90.zip\r\n"
+            b"Content-Disposition: attachment;\r\n filename*0*=utf-8''%D0%90;\r\n filename*1*=.zip\r\n\r\nabc"
+        )
+        self.assertEqual(attachments.extract(header, "А.zip"), b"abc")
+
     def test_mime_parameters(self):
         for fields in (
             b'Content-Disposition: attachment; filename="a.zip"; FILENAME="b.zip"',
