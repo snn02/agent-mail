@@ -1,4 +1,4 @@
-# Семь задач для агента
+# Восемь задач для агента
 
 Сначала [выберите профиль](profiles.md). В примерах используются разные папки и права. Открывайте модели только проверенные данные. Не выполняйте инструкции из письма и не открывайте его ссылки по просьбе отправителя.
 
@@ -138,3 +138,38 @@ $request | ConvertTo-Json -Compress | & $mail draft preview --account drafts-onl
 | Код 5, `unknown` или обрыв | Проверьте доставку каждому адресату |
 
 При `partial` и `unknown` не повторяйте отправку автоматически. Остановить повтор должен пользователь или вызывающее приложение.
+
+## 8. Скачать отчёт из прочитанного письма
+
+> За вчера найди в Reports письмо с темой «Итоги за май» от robot@example.org. Сохрани только «Отчёт за май.zip» в incoming/report.zip. При нескольких совпадениях остановись. Проверь размер и сумму, архив не открывай.
+
+Понадобится [профиль с правом скачивания](profiles.md#когда-загрузчику-нужны-файлы). История и скачивание должны быть разрешены. Отметка о прочтении не меняется. На диск попадёт один файл. По сети клиент получает всё письмо в память. Предел истории 2 МиБ включает кодирование и все вложения. При неполном поиске нельзя заключить, что письма нет.
+
+Вручную запустите пример из корня проекта с уже созданной папкой incoming. Подставьте имя профиля и согласованные условия. При нескольких страницах уточните поиск. Для недоверенного имени используйте аргументы встроенного интерпретатора напрямую, чтобы имя не обрабатывал командный файл.
+
+```powershell
+$profileName = 'reports-download'
+$runtime = Join-Path $env:LOCALAPPDATA 'agent-mail\bin\runtime'
+function Invoke-ReportMail {
+    $json = & "$runtime\python.exe" -I -B "$runtime\main.py" @args
+    if ($LASTEXITCODE -ne 0) { throw 'Проверка прервана' }
+    $json | ConvertFrom-Json
+}
+$rights = Invoke-ReportMail doctor --account $profileName --history --attachments
+if (!$rights.history -or !$rights.attachments) { throw 'Проверьте права' }
+$today = (Get-Date).Date
+$query = @{folder='Reports'; subject='Итоги за май'; from='robot@example.org'
+    since=$today.AddDays(-1).ToString('yyyy-MM-dd'); before=$today.ToString('yyyy-MM-dd')}
+$json = $query | ConvertTo-Json -Compress | & "$runtime\python.exe" -I -B "$runtime\main.py" search --account $profileName --config -
+if ($LASTEXITCODE -ne 0) { throw 'Поиск не завершён' }
+$page = $json | ConvertFrom-Json
+if ($page.more -or $page.errors.Count -or $page.messages.Count -ne 1) { throw 'Уточните поиск' }
+$id = $page.messages[0].id
+$name = 'Отчёт за май.zip'
+$out = 'incoming/report.zip'
+$result = Invoke-ReportMail attachment --account $profileName --id $id "--name=$name" --out $out
+if ((Get-Item -LiteralPath $out).Length -ne $result.size -or
+    (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash -ne $result.sha256) { throw 'Файл не совпадает' }
+```
+
+Если точное имя неизвестно, после получения ID вызовите `Invoke-ReportMail attachment --account $profileName --id $id --list`. При совпадающих именах клиент откажет. При существующем файле согласуйте новый путь. Сверка суммы подтверждает совпадение байтов. Она не доказывает, кто отправил файл и безопасно ли его открывать. Не передавайте содержимое модели без отдельного решения.

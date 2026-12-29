@@ -46,7 +46,7 @@ def parse(argv):
         ("search", "Искать письма в истории в пределах политики"),
         (
             "attachment",
-            "Сохранить одно вложение в текущем проекте без изменения прочитанности",
+            "Показать имена или сохранить одно вложение в проекте без изменения прочитанности",
         ),
         ("get", "Прочитать текст письма из истории по id без изменения флагов"),
         ("thread", "Прочитать доступную часть цепочки по id из поиска"),
@@ -121,6 +121,7 @@ def parse(argv):
         if name in ("preview", "read"):
             p.add_argument("--config", help="файл JSON с фильтрами или - для stdin")
         if name == "attachment":
+            p.usage = "agent-mail attachment --account ACCOUNT --id ID (--list | --name NAME --out OUT)"
             group = p.add_mutually_exclusive_group(required=True)
             group.add_argument(
                 "--list",

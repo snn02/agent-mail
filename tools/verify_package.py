@@ -394,6 +394,25 @@ def exercise(base, package, previous, old_version, pwsh, unsupported):
         timeout=120,
     )
     print("Guide examples, links, restrictions and simulated preview passed")
+    subprocess.run(
+        [
+            str(active / "runtime/python.exe"),
+            "-I",
+            "-B",
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "tests",
+            "-p",
+            "test_attachments.py",
+            "-v",
+        ],
+        env=env,
+        check=True,
+        timeout=120,
+    )
+    print("Attachment tests using packaged client passed")
 
     def check_files():
         help_text = run(active, "send", "--help")
@@ -512,8 +531,45 @@ def exercise(base, package, previous, old_version, pwsh, unsupported):
     saved = db.read_bytes()
     active.rename(backup)
     install(package)
+    download = profile.with_name("download.json")
+    download_data = json.loads(archive_bytes)
+    download_data["policy"]["allow_attachments"] = True
+    download.write_text(json.dumps(download_data), encoding="utf-8")
     for expected in (version, old_version):
         folder = check(expected)
+        if backup.exists():
+            for profile_name, allowed in (
+                ("download", True),
+                ("history", False),
+                ("legacy", False),
+            ):
+                info = json.loads(
+                    run(folder, "doctor", "--account", profile_name, "--attachments")
+                )
+                require(
+                    info["attachments"] is allowed
+                    and ("warning" in info) == info["raw"],
+                    "Unexpected download rights",
+                )
+        else:
+            if old_version == "1.10.0":
+                refused = subprocess.run(
+                    [str(folder / "agent-mail.cmd"), "doctor", "--account", "download"],
+                    capture_output=True,
+                    env=env,
+                    cwd=base,
+                    timeout=30,
+                )
+                require(
+                    refused.returncode == 2 and not refused.stdout,
+                    "Previous client accepted unknown permissions",
+                )
+            download.write_bytes(archive_bytes)
+            require(
+                not json.loads(run(folder, "doctor", "--account", "download"))["raw"],
+                "Rollback changed Raw",
+            )
+
         check_files()
         check_diagnostics(folder, base, env)
         verify_skill()
