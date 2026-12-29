@@ -166,7 +166,7 @@ def parse(argv):
             p.add_argument(
                 "--config",
                 required=True,
-                help="JSON поиска или - для stdin, например {}",
+                help="JSON поиска или - для stdin. to — один точный адрес в Кому, проверяется локально",
             )
         if name == "read":
             p.add_argument(
