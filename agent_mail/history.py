@@ -564,21 +564,30 @@ def summary_session(profile):
     expect(status == "BYE")
 
 
-def summary(profile, name, path, *, fast_from, fast_to, **options):
+def summary(profile, name, path, *, pages, fast_from, fast_to, **options):
     request = read_json(path)
     require("cursor" not in request, "Для сводки не передавайте cursor.")
     tally = Counter()
     try:
-        page = _search_page(
-            profile,
-            name,
-            request.copy(),
-            tally=tally,
-            fast_from=fast_from,
-            fast_to=fast_to,
-            **options,
-        )
-        stop = "budget" if page["more"] else "end"
+        for _ in range(pages):
+            page = _search_page(
+                profile,
+                name,
+                request.copy(),
+                tally=tally,
+                fast_from=fast_from,
+                fast_to=fast_to,
+                **options,
+            )
+            if not page["more"]:
+                stop = "end"
+                break
+            # Keep calculated dates stable across midnight. No cursor crosses stdout.
+            request.update(
+                since=page["since"], before=page["before"], cursor=page["cursor"]
+            )
+        else:
+            stop = "budget"
     except (OSError, imaplib.IMAP4.error, Problem):
         if not tally:
             raise
@@ -699,7 +708,7 @@ def _search_page(
     if large_headers:
         filters.append("large-headers")
     part = 0
-    paged = long_period or resumable
+    paged = long_period or resumable or tally is not None
     if paged:
         filters.extend(
             ["paged", long_period, resumable, diagnostics, str(since), str(before)]

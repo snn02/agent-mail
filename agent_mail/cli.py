@@ -141,7 +141,14 @@ def parse(argv):
             p.add_argument(
                 "--summary",
                 action="store_true",
-                help="только счётчики за страницу без карточек и позиции. Код 6 при пропусках, продолжении или частичном сбое. Без --diagnostics, --resumable и cursor",
+                help="только счётчики без карточек и позиции. Код 6 при пропусках, продолжении или частичном сбое. Без --diagnostics, --resumable и cursor",
+            )
+            p.add_argument(
+                "--pages",
+                choices=tuple("12345678"),
+                action="append",
+                metavar="N",
+                help="только с --summary, явно ограничить число страниц от 1 до 8. По умолчанию одна. При обрыве остановка без повтора",
             )
             p.add_argument(
                 "--resumable",
@@ -274,6 +281,10 @@ def run(args):
         if cmd == "folders":
             output = history.folders(profile)
         elif cmd == "search":
+            require(
+                args.pages is None or (args.summary and len(args.pages) == 1),
+                "Укажите --pages один раз и только с --summary.",
+            )
             if args.summary:
                 require(
                     not args.diagnostics and not args.resumable,
@@ -283,6 +294,7 @@ def run(args):
                     profile,
                     args.account,
                     args.config,
+                    pages=int(args.pages[0]) if args.pages else 1,
                     fast_from=args.fast_from,
                     fast_to=args.fast_to,
                     long_period=args.long_period,
