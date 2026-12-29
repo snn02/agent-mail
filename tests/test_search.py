@@ -263,3 +263,90 @@ class Search(unittest.TestCase):
         self.use_profile(policy={"allow_history": True, "limit": 25})
         page(2)
         self.imap.assert_not_called()
+
+    def large(self, expected=0, **data):
+        return self.call(
+            "search", "--large-headers", "--config", "-", data=data, expected=expected
+        )
+
+    def test_large_permissions(self):
+        for value in (False, 1, "yes", None):
+            self.fake(allow_large_headers=value)
+            self.large(2)
+        self.fake(allow_raw_messages=True, allow_attachments=True)
+        self.large(2)
+        self.search(expected=2, allow_large_headers=True)
+        self.use_profile(policy={"allow_large_headers": True})
+        self.large(2)
+        self.imap.assert_not_called()
+        self.password.assert_not_called()
+
+    def test_large_header_limits_and_reauthorization(self):
+        limit = 2 << 20
+        raw = self.message("Report").ljust(limit + 1, b" ")
+        self.fake(
+            {1: raw, 2: raw[:-1], 3: raw[:-2]},
+            allow_large_headers=True,
+            allow_attachments=True,
+        )
+        self.assertEqual(len(self.search(expected=6)["messages"]), 2)
+        small, exact, big = self.large()["messages"]
+        self.assertTrue(big["headers_only"])
+        for row in (exact, small):
+            self.assertNotIn("headers_only", row)
+        self.search(expected=2, cursor=self.large(limit=1)["cursor"], limit=1)
+        for command in ("get", "thread"):
+            self.call(command, "--id", big["id"], expected=4)
+        self.call("attachment", "--id", big["id"], "--list", expected=4)
+        self.assertFalse(self.bodies)
+        self.use_profile(
+            mode="drafts",
+            smtp=None,
+            policy={
+                "allow_history": True,
+                "allow_large_headers": True,
+                "draft_folder": "Drafts",
+            },
+        )
+        big_id = self.large()["messages"][-1]["id"]
+        self.call(
+            "draft",
+            "preview",
+            "--input",
+            "-",
+            data={
+                "id": big_id,
+                "key": "a" * 32,
+                "to": "agent@example.org",
+                "subject": "Re: Report",
+                "body": "test",
+            },
+            expected=4,
+        )
+        self.assertFalse(self.bodies)
+        self.session.append.assert_not_called()
+        self.fake({1: raw}, allow_large_headers=True, max_message_bytes=limit)
+        self.assertFalse(self.large(6)["messages"])
+        self.assertFalse(self.bodies)
+        self.fake(
+            {1: b"Subject: " + b"a" * 16384 + b"\r\n\r\n"}, allow_large_headers=True
+        )
+        self.assertFalse(self.large(6)["messages"])
+        self.assertFalse(self.bodies)
+
+    def test_large_absolute_cap(self):
+        self.fake({1: self.message("test")}, allow_large_headers=True)
+        for size, status in ((50 << 20, 0), ((50 << 20) + 1, 6)):
+            raw = b"From: user@example.org\r\n\r\n"
+            self.session.uid.side_effect = [
+                ("OK", [b"1"]),
+                ("OK", [(f"1 (UID 1 FLAGS () RFC822.SIZE {size}".encode(), raw), b")"]),
+            ]
+            self.assertEqual(len(self.large(status)["messages"]), int(status == 0))
+        self.assertTrue(
+            all(
+                "HEADER.FIELDS" in c.args[2]
+                for c in self.session.uid.call_args_list
+                if c.args[0] == "fetch"
+            )
+        )

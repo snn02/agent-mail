@@ -204,6 +204,7 @@ def read_policy(obj):
             "allow_raw_messages",
             "allow_attachments",
             "allow_history",
+            "allow_large_headers",
             "draft_folder",
             "limit",
             "max_message_bytes",
@@ -218,6 +219,11 @@ def read_policy(obj):
     obj["allowed_read_folders"] = names
     require(type(obj.setdefault("allow_raw_messages", False)) is bool)
     require(type(obj.get("allow_history", False)) is bool)
+    require(type(obj.get("allow_large_headers", False)) is bool)
+    require(
+        not obj.get("allow_large_headers") or obj.get("allow_history"),
+        "Для поиска крупных писем нужна история.",
+    )
     require(type(obj.get("allow_attachments", False)) is bool)
     if "draft_folder" in obj:
         wire = folder_name(obj["draft_folder"])

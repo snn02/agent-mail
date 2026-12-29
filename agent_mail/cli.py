@@ -139,6 +139,11 @@ def parse(argv):
             )
         if name == "search":
             p.add_argument(
+                "--large-headers",
+                action="store_true",
+                help="с правом allow_large_headers искать заголовки писем больше 2 МиБ без доступа к содержимому",
+            )
+            p.add_argument(
                 "--long-period",
                 action="store_true",
                 help="до 3660 дней с явными since и before. Следуйте cursor пока more=true, включая пустые страницы",
@@ -261,6 +266,7 @@ def run(args):
                 diagnostics=args.diagnostics,
                 fast_from=args.fast_from,
                 long_period=args.long_period,
+                large_headers=args.large_headers,
             )
         else:
             output = history.thread(profile, args.account, args.id)

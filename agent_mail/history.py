@@ -227,7 +227,7 @@ def peek(client, uid, section, limit, *, draft=False):
     return raw, int(size), b"\\seen" in flags
 
 
-def metadata(client, profile, name, parts):
+def metadata(client, profile, name, parts, *, large_headers=False):
     folder, validity, uid, since, before = parts
     head, size, seen = peek(
         client,
@@ -235,10 +235,10 @@ def metadata(client, profile, name, parts):
         "HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO)",
         HEADER_LIMIT,
     )
-    if (
-        not 0
-        < size
-        <= min(profile["policy"].get("max_message_bytes", HISTORY_MAX), HISTORY_MAX)
+    maximum = profile["policy"].get("max_message_bytes", 50 << 20)
+    if not 0 < size <= maximum or (
+        size > HISTORY_MAX
+        and not (large_headers and profile["policy"].get("allow_large_headers"))
     ):
         raise Skipped("Превышен размер.", 4)
     expect(head.endswith(b"\r\n\r\n") or head == b"\r\n")
@@ -254,6 +254,8 @@ def metadata(client, profile, name, parts):
             "size": size,
             "seen": seen,
         }
+        if size > HISTORY_MAX:
+            row["headers_only"] = True
         return row, msg
     except (
         ValueError,
@@ -297,9 +299,20 @@ def restore_position(profile, name, folder, filters, cursor, count):
 
 
 def search(
-    profile, name, path, *, diagnostics=False, fast_from=False, long_period=False
+    profile,
+    name,
+    path,
+    *,
+    diagnostics=False,
+    fast_from=False,
+    long_period=False,
+    large_headers=False,
 ):
     names = authorized_folders(profile)
+    require(
+        not large_headers or profile["policy"].get("allow_large_headers"),
+        "Профиль не разрешает заголовки крупных писем.",
+    )
     obj = read_json(path)
     require(
         set(obj) <= {"folder", "since", "before", "limit", "from", "subject", "cursor"}
@@ -344,6 +357,8 @@ def search(
     if fast_from:
         require("from" in rule, "Для --fast-from нужен точный from.")
         filters.append("fast-from")
+    if large_headers:
+        filters.append("large-headers")
     part = 0
     if long_period:
         filters.extend(["long", str(since), str(before)])
@@ -397,7 +412,11 @@ def search(
                     # Recheck the date and flags independently of the FROM index.
                     expect(candidates(client, uid, uid, since, before) == [uid])
                 row, headers = metadata(
-                    client, profile, name, (folder, validity, uid, since, before)
+                    client,
+                    profile,
+                    name,
+                    (folder, validity, uid, since, before),
+                    large_headers=large_headers,
                 )
                 if matches(rule, row["from"], row["subject"]):
                     out["messages"].append(row)
