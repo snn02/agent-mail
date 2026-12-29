@@ -139,6 +139,11 @@ def parse(argv):
             )
         if name == "search":
             p.add_argument(
+                "--summary",
+                action="store_true",
+                help="только счётчики за страницу без карточек и позиции. Код 6 при пропусках, продолжении или частичном сбое. Без --diagnostics, --resumable и cursor",
+            )
+            p.add_argument(
                 "--resumable",
                 action="store_true",
                 help="при обрыве связи вернуть позицию на 24 часа от начала поиска. Нужны since и before. Продолжайте вручную с теми же условиями",
@@ -269,6 +274,31 @@ def run(args):
         if cmd == "folders":
             output = history.folders(profile)
         elif cmd == "search":
+            if args.summary:
+                require(
+                    not args.diagnostics and not args.resumable,
+                    "Сводка несовместима с --diagnostics и --resumable.",
+                )
+                totals = history.summary(
+                    profile,
+                    args.account,
+                    args.config,
+                    fast_from=args.fast_from,
+                    fast_to=args.fast_to,
+                    long_period=args.long_period,
+                    large_headers=args.large_headers,
+                )
+                emit(totals)
+                if totals["stop"] != "end" or totals["skipped"]:
+                    emit(
+                        {
+                            "error": "Неполная сводка. Проверьте stop и reasons.",
+                            "code": 6,
+                        },
+                        True,
+                    )
+                    return 6
+                return 0
             output = history.search(
                 profile,
                 args.account,

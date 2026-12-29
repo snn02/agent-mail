@@ -515,11 +515,82 @@ def restore_position(profile, name, folder, filters, cursor, count):
     return validity, top, index, high, started
 
 
-def search(
+SKIP_REASONS = (
+    "message_too_large",
+    "headers_too_large",
+    "invalid_size",
+    "header_parse_error",
+    "missing_from",
+    "invalid_from",
+    "missing_recipient",
+    "invalid_recipient",
+)
+
+
+def classify(rule, row, headers, recipient, include_cc):
+    if not matches(rule, row["from"], row["subject"]):
+        if not matches({"subject": rule.get("subject", "")}, "", row["subject"]):
+            return "different_subject"
+        if row["from"]:
+            return "different_from"
+        return "invalid_from" if "From" in headers else "missing_from"
+    if recipient:
+        direct = recipient_contains(headers, "to", recipient)
+        copy = include_cc and recipient_contains(headers, "cc", recipient)
+        if not (direct or copy):
+            present = "to" in headers or (include_cc and "cc" in headers)
+            return "different_recipient" if present else "missing_recipient"
+        row["matched_recipient"] = (
+            "both" if direct and copy else "to" if direct else "cc"
+        )
+    return "matched"
+
+
+def summary(profile, name, path, *, fast_from, fast_to, **options):
+    request = read_json(path)
+    require("cursor" not in request, "Для сводки не передавайте cursor.")
+    tally = Counter()
+    try:
+        page = _search_page(
+            profile,
+            name,
+            request.copy(),
+            tally=tally,
+            fast_from=fast_from,
+            fast_to=fast_to,
+            **options,
+        )
+        stop = "budget" if page["more"] else "end"
+    except (OSError, imaplib.IMAP4.error, Problem):
+        if not tally:
+            raise
+        stop = "failure"
+    # Never serialize the page or derive output keys from mail or exceptions.
+    reasons = {k: tally[k] for k in SKIP_REASONS if tally[k]}
+    return {
+        "pages": tally["pages"],
+        "matched": tally["matched"],
+        "different": sum(
+            tally[key]
+            for key in ("different_subject", "different_from", "different_recipient")
+        ),
+        "skipped": sum(reasons.values()),
+        "reasons": reasons,
+        "stop": stop,
+        "server_filter": fast_from or fast_to,
+    }
+
+
+def search(profile, name, path, **options):
+    return _search_page(profile, name, path, **options)
+
+
+def _search_page(
     profile,
     name,
-    path,
+    source,
     *,
+    tally=None,
     diagnostics=False,
     fast_from=False,
     fast_to=False,
@@ -532,7 +603,7 @@ def search(
         not large_headers or profile["policy"].get("allow_large_headers"),
         "Профиль не разрешает заголовки крупных писем.",
     )
-    obj = read_json(path)
+    obj = read_json(source) if tally is None else source
     require(
         set(obj)
         <= {
@@ -648,7 +719,14 @@ def search(
             )
         out["diagnostics"] = counts
     checkpoint = {}
-    with session(profile, out, checkpoint=checkpoint) as client:
+    # Ordinary search may expose a resumable partial page. Summary must stop on any session failure.
+    transport = (
+        mailbox(profile)
+        if tally is not None
+        else session(profile, out, checkpoint=checkpoint)
+    )
+    page_matches = 0
+    with transport as client:
         validity = examine(client, folder)
         if cursor and paged:
             check_validity(validity, previous)
@@ -682,7 +760,7 @@ def search(
         if fast and batch:
             check_validity(examine(client, folder), validity)
         for index, uid in enumerate(batch):
-            if index >= WINDOW or len(out["messages"]) >= config["limit"]:
+            if index >= WINDOW or page_matches >= config["limit"]:
                 remaining = uid
                 break
             if resumable:
@@ -700,38 +778,20 @@ def search(
                     recipient=recipient,
                     include_cc=include_cc,
                 )
-                if matches(rule, row["from"], row["subject"]):
-                    if recipient:
-                        direct = recipient_contains(headers, "to", recipient)
-                        copy = include_cc and recipient_contains(
-                            headers, "cc", recipient
-                        )
-                        if not (direct or copy):
-                            if diagnostics:
-                                present = "to" in headers or (
-                                    include_cc and "cc" in headers
-                                )
-                                counts[
-                                    "different_recipient"
-                                    if present
-                                    else "missing_recipient"
-                                ] += 1
-                            continue
-                        row["matched_recipient"] = (
-                            "both" if direct and copy else "to" if direct else "cc"
-                        )
-                    out["messages"].append(row)
-                elif diagnostics and matches(
-                    {"subject": rule.get("subject", "")}, "", row["subject"]
-                ):
-                    # Only classify otherwise matching headers on this page.
-                    if row["from"]:
-                        counts["different_from"] += 1
-                    elif "From" in headers:
-                        counts["invalid_from"] += 1
-                    else:
-                        counts["missing_from"] += 1
+                outcome = classify(rule, row, headers, recipient, include_cc)
+                if tally is not None:
+                    tally[outcome] += 1
+                if outcome == "matched":
+                    page_matches += 1
+                    if tally is None:
+                        out["messages"].append(row)
+                elif diagnostics and outcome != "different_subject":
+                    counts[outcome] += 1
             except Skipped as exc:
+                if tally is not None:
+                    expect(exc.reason in SKIP_REASONS)
+                    tally[exc.reason] += 1
+                    continue
                 if diagnostics:
                     counts[exc.reason] = counts.get(exc.reason, 0) + 1
                     if isinstance(exc, RecipientError):
@@ -752,6 +812,8 @@ def search(
             )
         if resumable:
             checkpoint["complete"] = True
+        if tally is not None:
+            tally["pages"] += 1
     return out
 
 
