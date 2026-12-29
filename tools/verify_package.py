@@ -305,6 +305,8 @@ def exercise(base, package, previous, old_version, pwsh, unsupported):
                 all(
                     option in help_text
                     for option in (
+                        "--summary",
+                        "--pages",
                         "--diagnostics",
                         "--long-period",
                         "--fast-from",

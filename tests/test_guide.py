@@ -85,6 +85,72 @@ class GuideTests(unittest.TestCase):
             self.assertEqual(result["code"], code)
         return result
 
+    def test_summary_from_guide_and_skill(self):
+        text = (GUIDE / "safety.md").read_text("utf8")
+        skill = (ROOT / "skills/agent-mail/SKILL.md").read_text("utf8")
+        match = re.search(
+            r"^'(\{.*\})' \| & \$mail search --account support --config - --summary --pages 2$",
+            text,
+            re.M,
+        )
+        self.assertIsNotNone(match)
+        self.assertIn(match[0], skill)
+        self.assertIn("Не заменяй сводку обычным search", skill)
+        data = json.loads(match[1])
+        self.assertEqual(
+            data,
+            dict(
+                folder="Support",
+                subject="Report",
+                since="2026-03-01",
+                before="2026-03-08",
+            ),
+        )
+        session = self.imap.return_value
+        session.login.return_value = ("OK", [b"ok"])
+        session.select.return_value = ("OK", [b"1"])
+        session.logout.return_value = ("BYE", [b"ok"])
+        session.response.side_effect = lambda key: (key, [b"2"])
+
+        def reply(cmd, *args):
+            if cmd == "search":
+                self.assertEqual(
+                    args[3:],
+                    ("UNDELETED", "SINCE", "01-Mar-2026", "BEFORE", "08-Mar-2026"),
+                )
+                return "OK", [b"1"]
+            self.assertEqual(cmd, "fetch")
+            self.assertIn("BODY.PEEK[HEADER.FIELDS", args[1])
+            return "OK", [
+                (
+                    b"1 (UID 1 FLAGS () RFC822.SIZE 500",
+                    b"From: reader@example.org\r\nSubject: Report test\r\n\r\n",
+                ),
+                b")",
+            ]
+
+        session.uid.side_effect = reply
+        for directory in (self.first, self.second):
+            os.chdir(directory)
+            args = ("--config", "-", "--summary", "--pages", "2")
+            self.call("search", "reports", *args, data={"folder": "Reports"}, code=2)
+            result = self.call("search", "support", *args, data=data)
+            self.assertEqual(
+                result,
+                dict(
+                    pages=1,
+                    matched=1,
+                    different=0,
+                    skipped=0,
+                    reasons={},
+                    stop="end",
+                    server_filter=False,
+                ),
+            )
+            session.select.assert_called_with('"Support"', readonly=True)
+        self.assertEqual(self.imap.call_count, 2)
+        self.smtp.assert_not_called()
+
     def test_examples_and_permissions(self):
         self.assertEqual({p.stem for p in PROFILES.glob("*.json")}, set(FOLDERS))
         self.assertEqual(
