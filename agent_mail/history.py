@@ -5,7 +5,16 @@ import imaplib
 import time
 from contextlib import contextmanager
 import unicodedata
-from .inbox import mailbox, checked, MONTHS, matches, sender_address, parse_headers
+from .inbox import (
+    mailbox,
+    checked,
+    MONTHS,
+    matches,
+    sender_address,
+    parse_headers,
+    decode_display_words,
+    only_display_defects,
+)
 from email import policy
 from email.errors import MessageError
 from email.parser import BytesParser
@@ -267,15 +276,113 @@ def peek(client, uid, section, limit, *, draft=False):
     return raw, int(size), b"\\seen" in flags
 
 
+class RecipientError(Skipped):
+    def __init__(self, detail):
+        super().__init__("invalid_recipient")
+        self.detail = detail
+
+
+def confirmed_recipient(item, box):
+    """Only the explicit mailbox can match. A label may repeat it verbatim."""
+    display = box.addresses[0].display_name
+    if (
+        display.count("@") != 1
+        or len(box.groups) != 1
+        or box.groups[0].display_name is not None
+    ):
+        raise RecipientError("encoded_multiple")
+    if "@" not in item:
+        raise RecipientError("encoded_no_literal")
+    parts = re.fullmatch(r"([^<>]+?)[ \t]+<([^<>\s]+)>", item)
+    if not parts or parts[2] != box.addresses[0].addr_spec:
+        raise RecipientError("encoded_unframed")
+    try:
+        addr = address(parts[2])
+    except Problem:
+        raise RecipientError("address_policy") from None
+    wrapped = parts[1].startswith('"') and parts[1].endswith('"')
+    if box.defects and (not wrapped or not only_display_defects(box.defects)):
+        raise RecipientError("encoded_name")
+    try:
+        independent = decode_display_words(parts[1][1:-1] if wrapped else parts[1])
+    except (Problem, ValueError, TypeError):
+        raise RecipientError("encoded_name") from None
+    if (
+        independent != display
+        or not display.isprintable()
+        or "\ufffd" in display
+        or "=?" in display
+    ):
+        raise RecipientError("encoded_name")
+
+    # Require a complete address at the end, never a substring or a second mailbox.
+    text = display.strip(" ")
+    for left, right in (("(", ")"), ("<", ">"), ("'", "'"), ('"', '"'), ("", "")):
+        length = len(addr) + len(left) + len(right)
+        tail = text[-length:]
+        if not tail.isascii() or tail.lower() != left + addr.lower() + right:
+            continue
+        prefix = text[:-length]
+        if not prefix or (
+            prefix.endswith(" ") and all(c.isalnum() or c in " .-'" for c in prefix)
+        ):
+            return addr
+    raise RecipientError("encoded_at")
+
+
+def recipient_address(item):
+    if not item:
+        raise RecipientError("empty_item")
+    if len(item) > 2048:
+        raise RecipientError("item_limit")
+    single = parse_headers(b"From: " + item.encode("ascii") + b"\r\n\r\n")
+    candidate = sender_address(single)
+    if candidate:
+        try:
+            return address(candidate)
+        except Problem:
+            raise RecipientError("address_policy") from None
+    # Never use the display name for matching, even if it looks like an address.
+    if item.count("@") > 1:
+        duplicate = re.fullmatch(r'"?([^"\s<>]+@[^"\s<>]+)"?[ \t]+<([^<>\s]+)>', item)
+        if duplicate and duplicate[1].casefold() == duplicate[2].casefold():
+            raise RecipientError("repeated_address")
+        raise RecipientError("multiple_at")
+    if "=?" in item:
+        box = single["From"]
+        if len(box.addresses) == 1:
+            display = box.addresses[0].display_name
+            if "@" in display:
+                return confirmed_recipient(item, box)
+            if item.startswith('"'):
+                raise RecipientError("encoded_quoted")
+            if "\ufffd" in display:
+                raise RecipientError("encoded_charset")
+        raise RecipientError("encoded_name")
+    if "<" in item and ">" in item:
+        raise RecipientError("name_syntax")
+    raise RecipientError("mailbox")
+
+
 def recipient_contains(msg, field, target):
     """Validate the entire requested field, even after a match."""
     values = [v for k, v in msg.raw_items() if k.lower() == field]
     if not values:
         return False
+    if len(values) != 1:
+        raise RecipientError("duplicate_field")
     try:
-        require(len(values) == 1)
         value = re.sub(r"\r\n(?=[ \t])", "", values[0])
-        require(value.isascii() and not re.search(r"[\x00-\x08\x0a-\x1f\x7f\\]", value))
+        if not value.isascii():
+            try:
+                value.encode("ascii", "surrogateescape").decode("utf-8")
+            except UnicodeError:
+                raise RecipientError("invalid_bytes") from None
+            raise RecipientError("direct_utf8")
+        if re.search(r"[\x00-\x08\x0a-\x1f\x7f]", value):
+            raise RecipientError("control")
+        if "\\" in value:
+            raise RecipientError("escape")
         start = 0
         quoted = False
         found = False
@@ -284,21 +391,24 @@ def recipient_contains(msg, field, target):
             if char == '"':
                 quoted = not quoted
             elif not quoted:
-                require(char not in ":;()")
+                if char in ":;":
+                    raise RecipientError("group_syntax")
+                if char in "()":
+                    raise RecipientError("comment")
                 if char == ",":
                     count += 1
+                    if count > 100:
+                        raise RecipientError("list_limit")
                     item = value[start:i].strip(" \t")
-                    require(count <= 100 and 0 < len(item) <= 2048)
-                    # Reuse the single-mailbox checks including encoded names.
-                    single = parse_headers(
-                        b"From: " + item.encode("ascii") + b"\r\n\r\n"
-                    )
-                    candidate = address(sender_address(single))
+                    candidate = recipient_address(item)
                     if candidate.casefold() == target.casefold():
                         found = True
                     start = i + 1
-        require(not quoted)
+        if quoted:
+            raise RecipientError("unclosed_quote")
         return found
+    except RecipientError:
+        raise
     except (
         Problem,
         ValueError,
@@ -309,7 +419,7 @@ def recipient_contains(msg, field, target):
         IndexError,
         MessageError,
     ):
-        raise Skipped("invalid_recipient") from None
+        raise RecipientError("mailbox") from None
 
 
 def metadata(
@@ -619,6 +729,9 @@ def search(
             except Skipped as exc:
                 if diagnostics:
                     counts[exc.reason] = counts.get(exc.reason, 0) + 1
+                    if isinstance(exc, RecipientError):
+                        details = out.setdefault("recipient_errors", {})
+                        details[exc.detail] = details.get(exc.detail, 0) + 1
                 out["errors"].append("Не удалось проверить письмо в пределах лимитов.")
         if paged:
             if not remaining and part + 1 < len(intervals):

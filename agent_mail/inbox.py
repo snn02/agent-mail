@@ -64,7 +64,19 @@ _WORD = re.compile(
 )
 
 
-def _quoted_display(value):
+def only_display_defects(defects):
+    return all(
+        isinstance(d, InvalidHeaderDefect)
+        and str(d)
+        in {
+            "encoded word inside quoted string",
+            "missing trailing whitespace after encoded-word",
+        }
+        for d in defects
+    )
+
+
+def decode_display_words(value):
     words = re.split(r"[ \t]+", value)
     require(1 <= len(words) <= 16)
     pieces = []
@@ -122,15 +134,7 @@ def sender_address(msg):
         if (
             len(raw[0]) > 2048
             or not raw[0].isascii()
-            or not all(
-                isinstance(d, InvalidHeaderDefect)
-                and str(d)
-                in {
-                    "encoded word inside quoted string",
-                    "missing trailing whitespace after encoded-word",
-                }
-                for d in origin.defects
-            )
+            or not only_display_defects(origin.defects)
         ):
             return ""
         wire = re.sub(r"\r?\n(?=[ \t])", "", raw[0]).strip(" \t")
@@ -142,7 +146,7 @@ def sender_address(msg):
             or "=?" in display
         ):
             return ""
-        return addr if _quoted_display(match[1]) == display else ""
+        return addr if decode_display_words(match[1]) == display else ""
     except (
         Problem,
         ValueError,
