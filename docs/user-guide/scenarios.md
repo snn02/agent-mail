@@ -141,7 +141,7 @@ $request | ConvertTo-Json -Compress | & $mail draft preview --account drafts-onl
 
 ## 8. Скачать отчёт из прочитанного письма
 
-> За вчера найди в Reports письмо с темой «Итоги за май» от robot@example.org. Сохрани только «Отчёт за май.zip» в incoming/report.zip. При нескольких совпадениях остановись. Проверь размер и сумму, архив не открывай.
+> За вчера найди в Reports прочитанное письмо с точной темой «Итоги за май» от robot@example.org. Сохрани только «Отчёт за май.zip» в incoming/report.zip. При нескольких совпадениях остановись. Проверь размер и сумму, архив не открывай.
 
 Понадобится [профиль с правом скачивания](profiles.md#когда-загрузчику-нужны-файлы). История и скачивание должны быть разрешены. Отметка о прочтении не меняется. На диск попадёт один файл. По сети клиент получает всё письмо в память. Предел истории 2 МиБ включает кодирование и все вложения. При неполном поиске нельзя заключить, что письма нет.
 
@@ -155,6 +155,9 @@ function Invoke-ReportMail {
     if ($LASTEXITCODE -ne 0) { throw 'Проверка прервана' }
     $json | ConvertFrom-Json
 }
+$version = & "$runtime\python.exe" -I -B "$runtime\main.py" --version
+if ($LASTEXITCODE -ne 0 -or $version -notmatch '^agent-mail (1\.\d+\.\d+)$' -or
+    [version]$Matches[1] -lt [version]'1.11.0') { throw 'Проверьте версию agent-mail' }
 $rights = Invoke-ReportMail doctor --account $profileName --history --attachments
 if (!$rights.history -or !$rights.attachments) { throw 'Проверьте права' }
 $today = (Get-Date).Date
@@ -164,6 +167,10 @@ $json = $query | ConvertTo-Json -Compress | & "$runtime\python.exe" -I -B "$runt
 if ($LASTEXITCODE -ne 0) { throw 'Поиск не завершён' }
 $page = $json | ConvertFrom-Json
 if ($page.more -or $page.errors.Count -or $page.messages.Count -ne 1) { throw 'Уточните поиск' }
+if ($page.messages[0].seen -ne $true -or
+    ![string]::Equals($page.messages[0].subject, $query.subject, [StringComparison]::Ordinal)) {
+    throw 'Статус или тема не совпадают'
+}
 $id = $page.messages[0].id
 $name = 'Отчёт за май.zip'
 $out = 'incoming/report.zip'
