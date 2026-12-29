@@ -404,3 +404,140 @@ class Search(unittest.TestCase):
         self.assertEqual(out["diagnostics"]["invalid_size"], 1)
         self.assertNotIn("message_too_large", out["diagnostics"])
         self.assertFalse(out["messages"] or self.bodies)
+
+    def resumable(self, expected=0, **changes):
+        return self.call(
+            "search",
+            "--config",
+            "-",
+            "--resumable",
+            "--long-period",
+            "--fast-from",
+            data=self.span | self.rule | changes,
+            expected=expected,
+        )
+
+    def test_disconnect_resume_and_new_arrivals(self):
+        self.dates = {
+            1: "2025-01-03",
+            2: "2025-01-04",
+            3: "2025-01-05",
+            4: "2024-01-01",
+        }
+        self.fake({i: self.message(str(i)) for i in self.dates})
+        self.dated()
+        baseline = self.resumable()
+        expected = (
+            baseline["messages"] + self.resumable(cursor=baseline["cursor"])["messages"]
+        )
+        self.items[2] = OSError("private")
+        partial = self.resumable(expected=6)
+        self.assertTrue(partial["more"])
+        self.assertNotIn("private", str(partial))
+        self.assertNotIn("user", partial["cursor"])
+        self.items[2] = self.message("2")
+        self.items[5] = self.message("5")
+        self.dates[5] = "2024-01-02"
+        self.high = 5
+        self.session.uid.reset_mock()
+        rest = self.resumable(cursor=partial["cursor"])
+        tail = self.resumable(cursor=rest["cursor"])
+        self.assertEqual(
+            expected, partial["messages"] + rest["messages"] + tail["messages"]
+        )
+        self.assertNotIn(
+            "3",
+            [
+                c.args[1]
+                for c in self.session.uid.call_args_list
+                if c.args[0] == "fetch"
+            ],
+        )
+        self.assertFalse(tail["more"])
+        self.assertFalse(self.bodies)
+
+    def test_before_results_and_between_intervals(self):
+        import json
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest.mock import patch
+        from agent_mail.cli import main
+
+        self.fake()
+        self.dates = {1: "2024-02-29", 2: "2025-01-01"}
+        self.dated()
+        dated = self.session.uid.side_effect
+        data = self.span | self.rule
+        for expected in ("2", "1"):
+            self.session.uid.side_effect = OSError("private")
+            err, out = io.StringIO(), io.StringIO()
+            stream = io.TextIOWrapper(io.BytesIO(json.dumps(data).encode()))
+            with patch("sys.stdin", stream), redirect_stderr(err), redirect_stdout(out):
+                self.assertEqual(
+                    4,
+                    main(
+                        [
+                            "search",
+                            "--config",
+                            "-",
+                            "--account",
+                            "test",
+                            "--resumable",
+                            "--long-period",
+                            "--fast-from",
+                        ]
+                    ),
+                )
+            self.assertEqual(out.getvalue(), "")
+            self.assertNotIn("private", err.getvalue())
+            self.session.uid.side_effect = dated
+            page = self.resumable(cursor=json.loads(err.getvalue())["cursor"])
+            self.assertEqual(
+                [r["id"].split(".")[3] for r in page["messages"]], [expected]
+            )
+            data["cursor"] = page["cursor"]
+        self.assertFalse(page["more"])
+
+    def test_renewal_refused(self):
+        from unittest.mock import patch
+        import time
+
+        self.fake()
+        cursor = self.resumable(limit=1)["cursor"]
+        self.imap.reset_mock()
+        with patch("agent_mail.history.time.time", return_value=time.time() + 86401):
+            self.resumable(2, limit=1, cursor=cursor)
+        self.resumable(2, limit=1, cursor=cursor, subject="x")
+        self.long(2, limit=1, cursor=cursor, **self.rule)
+        self.call("search", "--config", "-", "--resumable", data={}, expected=2)
+        self.imap.assert_not_called()
+        self.validity += 1
+        self.resumable(4, limit=1, cursor=cursor)
+
+    def test_removed_after_page(self):
+        self.fake()
+        page = self.resumable(limit=1)
+        self.items.clear()
+        rest = self.resumable(limit=1, cursor=page["cursor"])
+        self.assertFalse(rest["messages"])
+        self.assertFalse(self.bodies)
+
+    def test_disconnect_after_skipped_message(self):
+        self.fake({2: b"From: a@example.org\r\nbad\r\n\r\n", 1: OSError("private")})
+        out = self.resumable(expected=6)
+        self.assertFalse(out["messages"])
+        self.assertEqual(len(out["errors"]), 2)
+        self.assertTrue(out["cursor"])
+        self.items[1] = self.message("one")
+        rest = self.resumable(cursor=out["cursor"])
+        self.assertEqual([r["subject"] for r in rest["messages"]], ["one"])
+        self.assertFalse(self.bodies)
+
+    def test_resume_before_snapshot_and_c1(self):
+        self.fake()
+        legacy = self.search(limit=1)["cursor"]
+        self.assertTrue(legacy.startswith("c1."))
+        self.resumable(2, cursor=legacy, limit=1)
+        self.assertFalse(self.search(cursor=legacy, limit=1)["more"])
+        self.session.select.side_effect = OSError("private")
+        self.resumable(4)

@@ -139,6 +139,11 @@ def parse(argv):
             )
         if name == "search":
             p.add_argument(
+                "--resumable",
+                action="store_true",
+                help="при обрыве связи вернуть позицию на 24 часа от начала поиска. Нужны since и before. Продолжайте вручную с теми же условиями",
+            )
+            p.add_argument(
                 "--large-headers",
                 action="store_true",
                 help="с правом allow_large_headers искать заголовки писем больше 2 МиБ без доступа к содержимому",
@@ -267,6 +272,7 @@ def run(args):
                 fast_from=args.fast_from,
                 long_period=args.long_period,
                 large_headers=args.large_headers,
+                resumable=args.resumable,
             )
         else:
             output = history.thread(profile, args.account, args.id)
@@ -318,6 +324,9 @@ def main(argv=None):
         return exc.code
     except drafts.WriteError as exc:
         emit({"error": str(exc), "code": exc.code, "state": exc.state}, True)
+        return exc.code
+    except history.Interrupted as exc:
+        emit({"error": str(exc), "code": exc.code, "cursor": exc.cursor}, True)
         return exc.code
     except Problem as exc:
         message, code = str(exc), exc.code

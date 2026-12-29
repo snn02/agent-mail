@@ -2,6 +2,7 @@
 
 from collections import Counter
 import imaplib
+import time
 from contextlib import contextmanager
 import unicodedata
 from .inbox import mailbox, checked, MONTHS, matches, sender_address, parse_headers
@@ -95,12 +96,28 @@ def authorized_folders(profile):
     return titles
 
 
+class Interrupted(Problem):
+    def __init__(self, cursor):
+        super().__init__("Поиск прерван. Можно продолжить с указанной позиции.", 4)
+        self.cursor = cursor
+
+
 @contextmanager
-def session(profile, out, key="messages"):
+def session(profile, out, key="messages", *, checkpoint=None):
     try:
         with mailbox(profile) as client:
             yield client
-    except (OSError, imaplib.IMAP4.error, Problem):
+    except (OSError, imaplib.IMAP4.error, Problem) as exc:
+        if checkpoint and isinstance(exc, (OSError, imaplib.IMAP4.abort)):
+            if (
+                not out[key]
+                and not out["errors"]
+                and not any(out.get("diagnostics", {}).values())
+            ):
+                raise Interrupted(checkpoint[0]) from None
+            out.update(cursor=checkpoint[0], more=True)
+            out["errors"].append("Поиск прерван. Продолжение только по явной команде.")
+            return
         if not out[key]:
             raise
         out["errors"].append("Не все данные получены. Повторите запрос.")
@@ -285,8 +302,8 @@ def slices(since, before):
     return result
 
 
-def position(profile, name, folder, filters, validity, top, index, high):
-    fields = f"{validity}.{top}.{index}.{high}"
+def position(profile, name, folder, filters, validity, top, index, high, started):
+    fields = f"{validity}.{top}.{index}.{high}.{started}"
     digest = scope(profile, name, "c2", fields, [folder, filters])
     return f"c2.{fields}.{digest}"
 
@@ -294,15 +311,19 @@ def position(profile, name, folder, filters, validity, top, index, high):
 def restore_position(profile, name, folder, filters, cursor, count):
     require(
         len(cursor) <= 130
-        and re.fullmatch(r"c2\.(?:[0-9]{1,10}\.){4}[a-f0-9]{64}", cursor)
+        and re.fullmatch(r"c2\.(?:[0-9]{1,10}\.){5}[a-f0-9]{64}", cursor)
     )
-    validity, top, index, high = map(int, cursor.split(".")[1:5])
+    validity, top, index, high, started = map(int, cursor.split(".")[1:6])
+    require(
+        0 <= int(time.time()) - started < 86400, "Позиция истекла. Начните новый поиск."
+    )
     require(1 <= validity <= MAX_UID and 1 <= high <= top < MAX_UID and index < count)
     require(
-        position(profile, name, folder, filters, validity, top, index, high) == cursor,
+        position(profile, name, folder, filters, validity, top, index, high, started)
+        == cursor,
         "Позиция устарела. Начните новый поиск.",
     )
-    return validity, top, index, high
+    return validity, top, index, high, started
 
 
 def search(
@@ -314,6 +335,7 @@ def search(
     fast_from=False,
     long_period=False,
     large_headers=False,
+    resumable=False,
 ):
     names = authorized_folders(profile)
     require(
@@ -327,6 +349,10 @@ def search(
     require("cursor" not in obj or obj["cursor"])
     cursor = obj.pop("cursor", "")
     require(isinstance(cursor, str))
+    require(
+        not resumable or ("since" in obj and "before" in obj),
+        "Для --resumable нужны since и before.",
+    )
     limits = profile["policy"]
     obj.setdefault("limit", min(20, limits.get("limit", 100)))
     explicit = "since" in obj
@@ -367,10 +393,14 @@ def search(
     if large_headers:
         filters.append("large-headers")
     part = 0
-    if long_period:
-        filters.extend(["long", str(since), str(before)])
+    paged = long_period or resumable
+    if paged:
+        filters.extend(
+            ["paged", long_period, resumable, diagnostics, str(since), str(before)]
+        )
+        started = int(time.time())
         if cursor:
-            previous, top, part, high = restore_position(
+            previous, top, part, high, started = restore_position(
                 profile, name, folder, filters, cursor, len(intervals)
             )
     elif cursor:
@@ -392,9 +422,10 @@ def search(
     if diagnostics:
         counts = {"missing_from": 0, "invalid_from": 0, "different_from": 0}
         out["diagnostics"] = counts
-    with session(profile, out) as client:
+    checkpoint = []
+    with session(profile, out, checkpoint=checkpoint) as client:
         validity = examine(client, folder)
-        if cursor and long_period:
+        if cursor and paged:
             check_validity(validity, previous)
             expect(top < number(client, "UIDNEXT"))
         elif cursor:
@@ -402,6 +433,14 @@ def search(
             high = saved[2]
         else:
             top = high = number(client, "UIDNEXT") - 1
+
+        def page_cursor(number):
+            return position(
+                profile, name, folder, filters, validity, top, part, number, started
+            )
+
+        if resumable and high:
+            checkpoint.append(page_cursor(high))
         width = SERVER_WINDOW if fast_from else WINDOW
         low = max(1, high - width + 1)
         remaining = low - 1
@@ -414,6 +453,8 @@ def search(
             if index >= WINDOW or len(out["messages"]) >= config["limit"]:
                 remaining = uid
                 break
+            if resumable:
+                checkpoint[0] = page_cursor(uid)
             try:
                 if fast_from:
                     # Recheck the date and flags independently of the FROM index.
@@ -441,15 +482,14 @@ def search(
                 if diagnostics:
                     counts[exc.reason] = counts.get(exc.reason, 0) + 1
                 out["errors"].append("Не удалось проверить письмо в пределах лимитов.")
-        if long_period:
+        checkpoint.clear()
+        if paged:
             if not remaining and part + 1 < len(intervals):
                 part += 1
                 remaining = top
             if remaining:
                 out["more"] = True
-                out["cursor"] = position(
-                    profile, name, folder, filters, validity, top, part, remaining
-                )
+                out["cursor"] = page_cursor(remaining)
         elif remaining:
             out["more"] = True
             out["cursor"] = reference(
