@@ -282,6 +282,60 @@ class GuideTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.check_links("[broken](../missing.md)", start)
 
+    def test_diagnostics_in_two_projects(self):
+        text = (GUIDE / "safety.md").read_text("utf8")
+        match = re.search(
+            r"^'(\{.*\})' \| & \$mail search --account support --config - --diagnostics$",
+            text,
+            re.M,
+        )
+        self.assertIsNotNone(match)
+        query = json.loads(match[1])
+        self.assertEqual(
+            query,
+            {
+                "folder": "Support",
+                "from": "user@example.org",
+                "subject": "Report",
+                "since": "2026-01-08",
+                "before": "2026-01-09",
+            },
+        )
+        session = self.imap.return_value.__enter__.return_value
+        session.login.return_value = ("OK", [b"ok"])
+        session.select.return_value = ("OK", [b"1"])
+        session.response.side_effect = lambda key: (key, [b"2"])
+
+        def uid(cmd, *args):
+            if cmd == "search":
+                self.assertEqual(
+                    args[-4:], ("SINCE", "08-Jan-2026", "BEFORE", "09-Jan-2026")
+                )
+                return "OK", [b"1"]
+            self.assertEqual(cmd, "fetch")
+            self.assertIn("BODY.PEEK[HEADER.FIELDS", args[1])
+            raw = (
+                b"From: hidden@example.org, user@example.org\r\nSubject: Report\r\n\r\n"
+            )
+            return "OK", [(b"1 (UID 1 FLAGS () RFC822.SIZE 500", raw), b")"]
+
+        session.uid.side_effect = uid
+        for directory in (self.first, self.second):
+            os.chdir(directory)
+            page = self.call(
+                "search", "support", "--config", "-", "--diagnostics", data=query
+            )
+            session.select.assert_called_with('"Support"', readonly=True)
+            self.assertFalse(page["messages"] or page["errors"] or page["more"])
+            self.assertEqual(
+                page["diagnostics"],
+                {"invalid_from": 1, "missing_from": 0, "different_from": 0},
+            )
+            self.assertNotIn("hidden", str(page))
+        self.smtp.assert_not_called()
+        session.append.assert_not_called()
+        self.assertEqual(session.uid.call_count, 4)
+
     def test_examples_are_present(self):
         cases = {
             "README.md": [
