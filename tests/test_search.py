@@ -82,3 +82,82 @@ class Search(unittest.TestCase):
             self.session.uid.side_effect = [result]
             self.fast(expected=4)
             self.assertEqual(self.session.uid.call_count, 1)
+
+    def test_exact_address(self):
+        from test_sender import QUOTED
+
+        addresses = [
+            "user@example.org",
+            QUOTED,
+            "other-user@example.org",
+            '"user@example.org" <other@example.org>',
+            "Group: user@example.org;",
+            "user@example.org\r\nFrom: other@example.org",
+        ]
+        self.fake(
+            {
+                i: self.message("Report").replace(b"user@example.org", a.encode())
+                for i, a in enumerate(addresses, 1)
+            }
+        )
+        self.items[7] = self.message("unrelated")
+        query = self.rule | {"subject": "report"}
+        normal = self.search(**query)["messages"]
+        self.assertEqual(len(normal), 2)
+        self.assertEqual(self.fast(**query)["messages"], normal)
+        self.items[8] = (
+            b"From: user@example.org\r\nbad\r\nFrom: other@example.org\r\n\r\n"
+        )
+        self.high = 8
+        self.assertEqual(self.fast(expected=6, **query)["messages"], normal)
+        self.assertFalse(self.bodies)
+
+    def test_many_false_candidates(self):
+        self.fake(
+            {
+                i: self.message("Other").replace(b"user@", b"other-user@")
+                for i in range(2, 70)
+            }
+        )
+        self.items[1] = self.message("Report")
+        opts = {}
+        for count in (32, 32, 5):
+            self.session.uid.reset_mock()
+            page = self.fast(**opts)
+            self.assertEqual(
+                sum(
+                    call.args[0] == "fetch" for call in self.session.uid.call_args_list
+                ),
+                count,
+            )
+            if count == 32:
+                self.assertEqual(page["messages"], [])
+                opts = {"cursor": page["cursor"]}
+        self.assertFalse(page["more"])
+        self.assertEqual(len(page["messages"]), 1)
+        self.assertFalse(self.bodies)
+
+    def test_stale_index_and_server_omission(self):
+        self.fake()
+        normal = self.search(**self.rule)["messages"]
+
+        def omit(command, *args):
+            if "FROM" in args:
+                return "OK", [b"1"]
+            return self.transport(command, *args)
+
+        self.session.uid.side_effect = omit
+        self.assertEqual(self.fast()["messages"], normal[1:])
+        self.excluded.add(1)
+        self.session.uid.reset_mock()
+        self.fast(expected=4)
+        self.assertFalse(
+            any(c.args[0] == "fetch" for c in self.session.uid.call_args_list)
+        )
+        self.session.response.side_effect = [
+            ("UIDVALIDITY", [b"123"]),
+            ("UIDNEXT", [b"3"]),
+            ("UIDVALIDITY", [b"124"]),
+        ]
+        self.fast(expected=4)
+        self.assertFalse(self.bodies)

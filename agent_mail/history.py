@@ -333,11 +333,16 @@ def search(profile, name, path, *, diagnostics=False, fast_from=False):
         batch = candidates(
             client, low, high, since, before, sender=rule["from"] if fast_from else None
         )
+        if fast_from and batch:
+            check_validity(examine(client, folder), validity)
         for index, uid in enumerate(batch):
             if index >= WINDOW or len(out["messages"]) >= config["limit"]:
                 remaining = uid
                 break
             try:
+                if fast_from:
+                    # Recheck the date and flags independently of the FROM index.
+                    expect(candidates(client, uid, uid, since, before) == [uid])
                 row, headers = metadata(
                     client, profile, name, (folder, validity, uid, since, before)
                 )
