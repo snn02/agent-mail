@@ -429,7 +429,7 @@ class GuideTests(unittest.TestCase):
             self.assertIn("BODY.PEEK[HEADER.FIELDS", args[1])
             self.assertNotIn("BCC", args[1])
             if " TO" in args[1]:
-                head = "From: owner@example.org\r\nTo: other@example.org"
+                head = "From: owner@example.org\r\nTo: " + direct
                 if " CC" in args[1]:
                     head += "\r\nCc: " + target
             else:
@@ -447,6 +447,12 @@ class GuideTests(unittest.TestCase):
             args = ("search", "demo", "--config", "-")
             self.assertEqual(len(self.call(*args, data=incoming)["messages"]), 1)
             session.select.assert_called_with('"INBOX"', readonly=True)
+            direct = target
+            rows = self.call(*args, data=outgoing)["messages"]
+            self.assertEqual([r["matched_recipient"] for r in rows], ["to"])
+            self.assertNotIn(target, str(rows))
+            self.assertNotIn("body", rows[0])
+            direct = "other@example.org"
             self.assertFalse(self.call(*args, data=outgoing)["messages"])
             session.select.assert_called_with('"Sent"', readonly=True)
             row = self.call(*args, data=outgoing | {"include_cc": True})["messages"][0]
