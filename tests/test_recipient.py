@@ -11,7 +11,25 @@ class Recipient(unittest.TestCase):
     message = staticmethod(test_history.HistoryCLI.message)
     call = test_history.HistoryCLI.call
     search = test_history.HistoryCLI.search
-    transport = test_history.HistoryCLI.transport
+
+    def transport(self, command, *args):
+        if command == "search" and "TO" in args:
+            value = f'"{self.target}"'
+            self.assertEqual(args[:2], (None, "UID"))
+            self.assertEqual(args[3:5], ("UNDELETED", "SINCE"))
+            self.assertEqual(args[6], "BEFORE")
+            self.assertIn(args[8:], (("OR", "TO", value, "CC", value), ("TO", value)))
+            low, high = map(int, args[2].split(":"))
+            self.assertLess(high - low, 8192)
+            return "OK", [
+                " ".join(
+                    str(i)
+                    for i in self.items
+                    if low <= i <= high and i not in self.excluded
+                ).encode()
+            ]
+        return test_history.HistoryCLI.transport(self, command, *args)
+
     target = "person@example.org"
 
     def sample(self, fields, subject="Report"):
@@ -135,3 +153,80 @@ class Recipient(unittest.TestCase):
         self.search(expected=2, to=self.target, include_cc=True, folder="Sent")
         self.password.assert_not_called()
         self.imap.assert_not_called()
+
+    def fast(self, *flags, expected=0, **changes):
+        return self.call(
+            "search",
+            "--config",
+            "-",
+            "--fast-to",
+            *flags,
+            data={"to": self.target} | changes,
+            expected=expected,
+        )
+
+    def test_prefilter(self):
+        item = self.sample("To: " + self.target)
+        self.fake(
+            {
+                1: item,
+                10000: self.sample("To: x" + self.target),
+                9999: self.sample("Cc: " + self.target),
+            }
+        )
+        empty = self.fast()
+        self.assertEqual(empty["selection"], "server_to")
+        self.assertFalse(empty["messages"])
+        self.assertTrue(empty["more"])
+        self.assertEqual(len(self.fast(cursor=empty["cursor"])["messages"]), 1)
+        self.session.uid.reset_mock()
+        out = self.fast(
+            "--long-period",
+            since="2024-01-01",
+            before="2026-01-01",
+            include_cc=True,
+            subject="Rep",
+            **{"from": "user@example.org"},
+        )
+        self.assertEqual(out["selection"], "server_to_cc")
+        self.assertIn("OR", self.session.uid.call_args_list[0].args)
+        self.assertNotIn("FROM", self.session.uid.call_args_list[0].args)
+        self.assertEqual([x["matched_recipient"] for x in out["messages"]], ["cc"])
+        self.assertFalse(self.bodies)
+
+    def test_dense_and_omissions(self):
+        self.fake({i: self.sample("To: " + self.target, str(i)) for i in range(1, 41)})
+
+        def collect(query):
+            page = query(limit=32)
+            return page["messages"] + query(limit=32, cursor=page["cursor"])["messages"]
+
+        self.assertEqual(
+            collect(self.fast), collect(lambda **kw: self.search(to=self.target, **kw))
+        )
+        self.excluded = set(self.items)
+        self.session.uid.reset_mock()
+        self.assertFalse(self.fast()["messages"])
+        self.assertEqual(self.session.uid.call_count, 1)
+        self.assertFalse(self.bodies)
+
+    def test_refusal_and_boundaries(self):
+        self.fake({1: self.sample("To: " + self.target)})
+        self.fast("--fast-from", expected=2, **{"from": "user@example.org"})
+        self.fast(folder="Other", expected=2)
+        self.call("search", "--config", "-", "--fast-to", data={}, expected=2)
+        self.password.assert_not_called()
+        for result in (
+            ("NO", [b"hidden-test-value"]),
+            ("OK", [b"1 1"]),
+            ("OK", [b"2"]),
+            ("OK", [b"1" * 12]),
+            ("OK", [None]),
+        ):
+            self.session.uid.reset_mock()
+            self.session.uid.side_effect = [result]
+            self.fast(expected=4)
+            self.assertEqual(self.session.uid.call_count, 1)
+        self.session.uid.side_effect = [("OK", [b"1"]), ("OK", [b""])]
+        self.fast(expected=4)
+        self.assertFalse(self.bodies)

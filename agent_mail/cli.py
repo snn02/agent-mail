@@ -154,6 +154,11 @@ def parse(argv):
                 help="до 3660 дней с явными since и before. Следуйте cursor пока more=true, включая пустые страницы",
             )
             p.add_argument(
+                "--fast-to",
+                action="store_true",
+                help="передать адрес to серверу для поиска в Кому (также в Копии при include_cc=true). Возможны пропуски. Несовместимо с --fast-from",
+            )
+            p.add_argument(
                 "--fast-from",
                 action="store_true",
                 help="передать точный from серверу и перепроверить адрес локально. Совпадение не подтверждает личность и не задаёт получателя ответа. Сервер может пропустить письма. Для полной проверки ищите без этого флага",
@@ -270,6 +275,7 @@ def run(args):
                 args.config,
                 diagnostics=args.diagnostics,
                 fast_from=args.fast_from,
+                fast_to=args.fast_to,
                 long_period=args.long_period,
                 large_headers=args.large_headers,
                 resumable=args.resumable,

@@ -183,7 +183,9 @@ def examine(client, folder):
     return number(client, "UIDVALIDITY")
 
 
-def candidates(client, low, high, since, before, *, sender=None):
+def candidates(
+    client, low, high, since, before, *, sender=None, recipient=None, include_cc=False
+):
     def day(d):
         return f"{d.day:02}-{MONTHS[d.month - 1]}-{d.year:04}"
 
@@ -191,6 +193,9 @@ def candidates(client, low, high, since, before, *, sender=None):
         return []
     # Only ASCII addresses accepted by settings.address reach this boundary.
     extra = ("FROM", f'"{sender}"') if sender is not None else ()
+    if recipient is not None:
+        token = f'"{recipient}"'
+        extra = ("OR", "TO", token, "CC", token) if include_cc else ("TO", token)
     cap = min(high - low + 1, SERVER_WINDOW if extra else WINDOW)
     data = checked(
         client.uid(
@@ -402,6 +407,7 @@ def search(
     *,
     diagnostics=False,
     fast_from=False,
+    fast_to=False,
     long_period=False,
     large_headers=False,
     resumable=False,
@@ -476,6 +482,13 @@ def search(
     if fast_from:
         require("from" in rule, "Для --fast-from нужен точный from.")
         filters.append("fast-from")
+    if fast_to:
+        require(
+            recipient and not fast_from,
+            "Для --fast-to нужен to и отключённый --fast-from.",
+        )
+        filters.append("fast-to")
+    fast = fast_from or fast_to
     if large_headers:
         filters.append("large-headers")
     part = 0
@@ -505,6 +518,8 @@ def search(
         out["interval"] = {"since": str(since), "before": str(before)}
     if fast_from:
         out["selection"] = "server_from"
+    if fast_to:
+        out["selection"] = "server_to_cc" if include_cc else "server_to"
     if diagnostics:
         counts = {"missing_from": 0, "invalid_from": 0, "different_from": 0}
         out["diagnostics"] = counts
@@ -527,13 +542,20 @@ def search(
 
         if resumable and high:
             checkpoint["cursor"] = page_cursor(high)
-        width = SERVER_WINDOW if fast_from else WINDOW
+        width = SERVER_WINDOW if fast else WINDOW
         low = max(1, high - width + 1)
         remaining = low - 1
         batch = candidates(
-            client, low, high, since, before, sender=rule["from"] if fast_from else None
+            client,
+            low,
+            high,
+            since,
+            before,
+            sender=rule["from"] if fast_from else None,
+            recipient=recipient if fast_to else None,
+            include_cc=include_cc,
         )
-        if fast_from and batch:
+        if fast and batch:
             check_validity(examine(client, folder), validity)
         for index, uid in enumerate(batch):
             if index >= WINDOW or len(out["messages"]) >= config["limit"]:
@@ -542,8 +564,8 @@ def search(
             if resumable:
                 checkpoint["cursor"] = page_cursor(uid)
             try:
-                if fast_from:
-                    # Recheck the date and flags independently of the FROM index.
+                if fast:
+                    # Recheck dates and flags independently of the address index.
                     expect(candidates(client, uid, uid, since, before) == [uid])
                 row, headers = metadata(
                     client,
