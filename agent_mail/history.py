@@ -334,6 +334,7 @@ def search(
         (before - since).days <= (3660 if long_period else 366),
         "Слишком длинный период. До 366 дней или до 3660 с --long-period.",
     )
+    require(since < before, "Проверьте границы периода.")
     intervals = slices(since, before)
     for start, end in intervals:
         period(profile, start, end)

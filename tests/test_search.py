@@ -182,6 +182,7 @@ class Search(unittest.TestCase):
         self.long(expected=2, before="2026-01-02")
         self.fake()
         self.long(expected=2, since="2000-01-01")
+        self.search(before="0001-01-01", expected=2)
         self.search(expected=2, **self.span)
         self.imap.assert_not_called()
 
