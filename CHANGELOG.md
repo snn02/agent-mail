@@ -1,5 +1,12 @@
 # Изменения
 
+## 1.11.0
+
+- [#153](https://github.com/snn02/agent-mail/issues/153) — скачивание одного вложения из истории в проект без изменения прочитанности. Требуется явное разрешение allow_attachments и история. Выдача оригиналов осталась независимой.
+- [#154](https://github.com/snn02/agent-mail/issues/154) — список имён и отметка о дублях через attachment --list.
+- [#155](https://github.com/snn02/agent-mail/issues/155) — [пример для агента](docs/user-guide/scenarios.md#8-скачать-отчёт-из-прочитанного-письма), общий навык и проверка Windows ZIP.
+- [#156](https://github.com/snn02/agent-mail/issues/156) — [порог размера письма](docs/attachment-limits.md) проверен на синтетических ZIP. Лимит истории остался прежним.
+
 ## [1.10.0](https://github.com/snn02/agent-mail/releases/tag/v1.10.0) — 24 декабря 2026 года
 
 [Проверка поставки и ретроспектива](docs/releases/v1.10.0.md)
