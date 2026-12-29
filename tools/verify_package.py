@@ -21,9 +21,9 @@ def require(condition, reason):
 
 
 BASELINE = (
-    "v1.13.0",
+    "v1.14.0",
     "agent-mail-windows-x64.zip",
-    "400b8deeba6646bcb8d430fc1072b430151df04ec56526090e45a819024369b8",
+    "27552f3c179c3a5c9bd57b46916aef5ca0c5008493f01e53e324a47bb52ad907",
 )
 
 PRE_DRAFTS = (
@@ -325,6 +325,7 @@ def exercise(base, package, previous, old_version, pwsh, unsupported):
                     "search",
                     "--account",
                     "history",
+                    "--summary",
                     "--config",
                     "-",
                 ],
@@ -336,7 +337,7 @@ def exercise(base, package, previous, old_version, pwsh, unsupported):
             )
             require(
                 rejected.returncode == 2 and not rejected.stdout,
-                "Old client accepted recipient search",
+                "Old client accepted summary search",
             )
         draft = Path("examples/draft.json").read_bytes()
         reply = json.loads(
