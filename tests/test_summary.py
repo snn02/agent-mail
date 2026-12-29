@@ -198,3 +198,172 @@ class Summary(unittest.TestCase):
             self.assertEqual(wire.calls.count(b"LOGOUT"), 1)
             if mode != "ok":
                 self.assertTrue(wire.closed)
+
+    def test_bad_budget_without_network(self):
+        self.fake()
+        for value in ("0", "9", "-1", "1.5", "01", "1_0", "１２", "1e1"):
+            self.summary("--pages", value, expected=2)
+        self.summary("--pages", "1", "--pages", "2", expected=2)
+        self.call("search", "--config", "-", "--pages", "2", data={}, expected=2)
+        self.password.assert_not_called()
+        self.imap.assert_not_called()
+
+    def test_empty_page_then_match(self):
+        self.fake({1: self.message("Report")})
+        self.high = 65
+        self.assertEqual(
+            self.summary("--pages", "2", expected=6),
+            dict(
+                pages=2,
+                matched=0,
+                different=0,
+                skipped=0,
+                reasons={},
+                stop="budget",
+                server_filter=False,
+            ),
+        )
+        self.assertEqual(self.imap.call_count, 2)
+        self.assertEqual(
+            self.summary("--pages", "8"),
+            dict(
+                pages=3,
+                matched=1,
+                different=0,
+                skipped=0,
+                reasons={},
+                stop="end",
+                server_filter=False,
+            ),
+        )
+        self.assertEqual(self.imap.call_count, 5)
+
+    def test_limit_is_per_page(self):
+        self.fake({i: self.message("report") for i in range(1, 10)})
+        first = self.summary("--pages", "8", limit=1, expected=6)
+        self.assertEqual(
+            (first["matched"], first["pages"], first["stop"]), (8, 8, "budget")
+        )
+        self.assertEqual(self.imap.call_count, 8)
+        second = self.summary("--pages", "3", limit=3)
+        self.assertEqual(
+            (second["matched"], second["pages"], second["stop"]), (9, 3, "end")
+        )
+        self.assertEqual(self.imap.call_count, 11)
+
+    def test_first_skip_then_success(self):
+        self.fake(
+            {33: self.sample("To: broken"), 1: self.sample("To: person@example.org")}
+        )
+        result = self.summary("--pages", "2", expected=6, to=self.target)
+        self.assertEqual(
+            result,
+            dict(
+                pages=2,
+                matched=1,
+                different=0,
+                skipped=1,
+                reasons={"invalid_recipient": 1},
+                stop="end",
+                server_filter=False,
+            ),
+        )
+
+    def test_stop_after_uidvalidity_change(self):
+        self.fake()
+        original = self.session.response.side_effect
+
+        def switch(key):
+            if key == "UIDVALIDITY":
+                self.validity += 1
+            return original(key)
+
+        self.session.response.side_effect = switch
+        result = self.summary("--pages", "8", limit=1, expected=6)
+        self.assertEqual(
+            (result["matched"], result["pages"], result["stop"]), (1, 1, "failure")
+        )
+        self.assertEqual(self.imap.call_count, 2)
+
+    def test_connection_lost_or_logout(self):
+        self.fake(
+            {
+                1: OSError("hidden-test-value"),
+                2: self.message("report"),
+                3: self.message("report"),
+            }
+        )
+        result = self.summary("--pages", "8", limit=1, expected=6)
+        self.assertEqual(
+            (result["matched"], result["pages"], result["stop"]), (2, 2, "failure")
+        )
+        self.assertEqual(self.imap.call_count, 3)
+        self.fake()
+        self.session.logout.side_effect = OSError("hidden-test-value")
+        result = self.summary("--pages", "8", limit=1, expected=6)
+        self.assertEqual(
+            (result["matched"], result["pages"], result["stop"]), (1, 1, "failure")
+        )
+        self.assertEqual(self.imap.call_count, 4)
+
+    def test_long_interval_and_fast_recipient(self):
+        self.fake({1: self.sample("To: person@example.org")})
+
+        def dated(command, *args):
+            if command == "search" and args[5] != "01-Jan-2024":
+                return "OK", [b""]
+            return self.transport(command, *args)
+
+        self.session.uid.side_effect = dated
+        result = self.summary(
+            "--pages",
+            "2",
+            "--long-period",
+            "--fast-to",
+            since="2024-01-01",
+            before="2025-02-01",
+            to=self.target,
+        )
+        self.assertEqual(
+            result,
+            dict(
+                pages=2,
+                matched=1,
+                different=0,
+                skipped=0,
+                reasons={},
+                stop="end",
+                server_filter=True,
+            ),
+        )
+
+    def test_wire_bad_capability_after_valid_page(self):
+        import io
+        from test_protocol import Wire
+
+        class Page(Wire):
+            def send(self, data):
+                tag, cmd = data.rstrip().split(b" ", 1)
+                if self.mode == "broken" and cmd == b"CAPABILITY":
+                    self.stream = io.BytesIO(
+                        b"* CAPABILITY IMAP4rev1 \xff\r\n" + tag + b" OK done\r\n"
+                    )
+                elif cmd.startswith(b"UID SEARCH "):
+                    self.stream = io.BytesIO(
+                        b"* SEARCH 1 7\r\n" + tag + b" OK done\r\n"
+                    )
+                else:
+                    super().send(data)
+
+        self.fake()
+
+        def connect(*args, **kwargs):
+            return Page("normal" if self.imap.call_count == 1 else "broken")
+
+        self.imap.side_effect = connect
+        result = self.summary("--pages", "8", limit=1, expected=6)
+        self.assertEqual(
+            (result["matched"], result["pages"], result["stop"]), (1, 1, "failure")
+        )
+        self.assertEqual(self.imap.call_count, 2)
+        self.summary(expected=1)
