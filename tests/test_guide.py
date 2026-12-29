@@ -96,6 +96,7 @@ class GuideTests(unittest.TestCase):
         self.assertIsNotNone(match)
         self.assertIn(match[0], skill)
         self.assertIn("Не заменяй сводку обычным search", skill)
+        self.assertIn("сервер мог пропустить письма даже при ненулевом matched", skill)
         data = json.loads(match[1])
         self.assertEqual(
             data,
