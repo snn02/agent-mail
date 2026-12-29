@@ -195,6 +195,18 @@ def decode(part):
 def extract(raw, name):
     try:
         files = candidates(raw)
+        if name is None:
+            if len(files) > 100 or sum(len(n) for n in files) > 8192:
+                raise Problem(
+                    "Слишком большой список вложений. Запросите файл с известным именем.",
+                    4,
+                )
+            return {
+                "attachments": [
+                    {"name": n, "ambiguous": len(parts) > 1}
+                    for n, parts in files.items()
+                ]
+            }
         found = files.get(name, [])
         if not found:
             raise Problem("Вложение с точным именем не найдено.", 4)
@@ -225,6 +237,10 @@ def run(profile, args):
     require(can_attach(profile), "Нужны разрешения истории и скачивания вложений.")
     history.authorized_folders(profile)
     parts = history.resolve(profile, args.account, args.id)
+    if args.list:
+        require(args.out is None, "Для списка укажите только --list без пути.")
+        return extract(load(profile, args.account, parts), None)
+    require(args.out is not None, "Для сохранения нужны --name и --out.")
     require(filename_ok(args.name), "Укажите точное имя вложения без пути.")
     try:
         destination(args.out)
