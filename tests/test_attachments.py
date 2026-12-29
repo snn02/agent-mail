@@ -397,6 +397,63 @@ class AttachmentTests(unittest.TestCase):
                 self.save(4)
                 self.assertFalse(Path(OUTPUT).exists())
 
+    def test_private_diagnostics(self):
+        import io
+        import json
+        from contextlib import redirect_stdout, redirect_stderr
+        from agent_mail.cli import main
+
+        self.init()
+        for header, reason in (
+            ("Content-Type: multipart/mixed; boundary=hidden_marker", "Структура"),
+            (
+                "Content-Disposition: attachment; filename=hidden_marker\r\nContent-Disposition: attachment",
+                "заголовок MIME",
+            ),
+            (
+                'Content-Disposition: attachment; filename="../hidden_marker"',
+                "Имя вложения",
+            ),
+            (
+                'Content-Disposition: attachment; filename="=?utf-8?B?hidden_marker?="',
+                "Имя вложения",
+            ),
+            (
+                "Content-Disposition: attachment; filename=report.zip\r\nContent-Transfer-Encoding: base64",
+                "Данные вложения",
+            ),
+        ):
+            self.items[2] = (header + "\r\n\r\nhidden_marker!").encode()
+            modes = [["--name", "report.zip", "--out", OUTPUT]]
+            if reason != "Данные вложения":
+                modes.append(["--list"])
+            for flags in modes:
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    code = main(
+                        ["attachment", "--account", "test", "--id", self.key, *flags]
+                    )
+                self.assertEqual(code, 4)
+                self.assertEqual(out.getvalue(), "")
+                obj = json.loads(err.getvalue())
+                self.assertEqual(set(obj), {"error", "code"})
+                self.assertEqual(obj["code"], 4)
+                self.assertIn(reason, obj["error"])
+                for secret in ("hidden_marker", "report.zip", self.key, OUTPUT):
+                    self.assertNotIn(secret, err.getvalue())
+                self.assertFalse(Path(OUTPUT).exists())
+
+    def test_quoted_words_conflicting_headers(self):
+        self.init()
+        self.items[2] = (
+            b'Content-Type: application/zip; name="other.zip"\r\n'
+            b'Content-Disposition: attachment; filename="=?utf-8?q?file.zip?="\r\n\r\nabc'
+        )
+        self.listing(4)
+        for name in ("file.zip", "other.zip"):
+            self.save(4, name=name)
+            self.assertFalse(Path(OUTPUT).exists())
+
     def test_unsafe_mime(self):
         for raw in [
             email(["../report"]).as_bytes(),

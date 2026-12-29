@@ -2,7 +2,7 @@
 
 import base64
 import ctypes
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import hashlib
 import os
 import quopri
@@ -18,7 +18,12 @@ from . import history
 from .inbox import mailbox
 from .settings import Problem, require, can_attach
 
-BAD = "Не удалось безопасно разобрать вложения письма."
+STRUCTURE = (
+    "Структура письма повреждена или слишком сложна. Проверьте вложение вручную."
+)
+HEADER = "Некорректный или повторный заголовок MIME. Проверьте письмо вручную."
+NAME = "Имя вложения небезопасно, неоднозначно или имеет неподдерживаемую кодировку. Проверьте его вручную."
+CONTENT = "Данные вложения повреждены или используют неподдерживаемую кодировку. Файл не сохранён."
 PATH_ERROR = "Укажите новый файл в существующей локальной папке проекта без ссылок."
 EXISTS = "Файл уже существует. Выберите другое имя."
 
@@ -129,9 +134,26 @@ def write_new(value, data):
             temp.unlink(missing_ok=True)
 
 
+@contextmanager
+def mime_errors(message):
+    # Only a fixed message leaves the MIME boundary, never the input or exception.
+    try:
+        yield
+    except (
+        ValueError,
+        TypeError,
+        AttributeError,
+        LookupError,
+        RecursionError,
+        MessageError,
+        OverflowError,
+    ):
+        raise Problem(message, 4) from None
+
+
 def validate(condition):
     if not condition:
-        raise Problem(BAD, 4)
+        raise ValueError
 
 
 # Inspect the wire form before trusting parameters merged by the MIME parser.
@@ -247,7 +269,13 @@ def check_headers(part):
             continue
         header = values[0]
         if header.defects:
-            check_legacy(part, key, header)
+            if key != "Content-Transfer-Encoding" and any(
+                str(d) == "encoded word inside quoted string" for d in header.defects
+            ):
+                with mime_errors(NAME):
+                    check_legacy(part, key, header)
+            else:
+                raise Problem(HEADER, 4)
         if key == "Content-Transfer-Encoding":
             continue
         # The mapping alone loses duplicate parameters that differ only by case.
@@ -255,15 +283,16 @@ def check_headers(part):
         validate(len(keys) == len(set(keys)))
         attr = "filename" if key == "Content-Disposition" else "name"
         if attr in header.params and part.get_content_disposition() == "attachment":
-            check_segments(wire_parameters(part, key), attr)
-            value = header.params[attr]
-            # Do not silently strip whitespace, substitute invalid bytes or
-            # reinterpret delimiters introduced by a decoder.
-            validate(
-                filename_ok(value)
-                and "\ufffd" not in value
-                and value == part.get_param(attr, header=key)
-            )
+            with mime_errors(NAME):
+                check_segments(wire_parameters(part, key), attr)
+                value = header.params[attr]
+                # Do not silently strip whitespace, substitute invalid bytes or
+                # reinterpret delimiters introduced by a decoder.
+                validate(
+                    filename_ok(value)
+                    and "\ufffd" not in value
+                    and value == part.get_param(attr, header=key)
+                )
 
 
 def candidates(raw):
@@ -275,7 +304,8 @@ def candidates(raw):
         part, depth = pending.pop()
         count += 1
         validate(depth <= 16 and count <= 256 and not part.defects)
-        check_headers(part)
+        with mime_errors(HEADER):
+            check_headers(part)
         if part.get_content_maintype() == "message":
             continue
         disposition = part.get_content_disposition()
@@ -287,15 +317,16 @@ def candidates(raw):
             continue
         if disposition != "attachment":
             continue
-        name = part.get_filename()
-        if name is None:
-            continue
-        declared = part.get_param("filename", header="Content-Disposition")
-        fallback = part.get_param("name", header="Content-Type")
-        validate(
-            filename_ok(name)
-            and all(v is None or v == name for v in (declared, fallback))
-        )
+        with mime_errors(NAME):
+            name = part.get_filename()
+            if name is None:
+                continue
+            declared = part.get_param("filename", header="Content-Disposition")
+            fallback = part.get_param("name", header="Content-Type")
+            validate(
+                filename_ok(name)
+                and all(v is None or v == name for v in (declared, fallback))
+            )
         files.setdefault(name, []).append(part)
     return files
 
@@ -318,7 +349,7 @@ def decode(part):
 
 
 def extract(raw, name):
-    try:
+    with mime_errors(STRUCTURE):
         files = candidates(raw)
         if name is None:
             if len(files) > 100 or sum(len(n) for n in files) > 8192:
@@ -337,17 +368,8 @@ def extract(raw, name):
             raise Problem("Вложение с точным именем не найдено.", 4)
         if len(found) > 1:
             raise Problem("Несколько вложений с таким именем. Файл не сохранён.", 4)
-        return decode(found[0])
-    except (
-        ValueError,
-        TypeError,
-        AttributeError,
-        LookupError,
-        RecursionError,
-        MessageError,
-        OverflowError,
-    ):
-        raise Problem(BAD, 4) from None
+        with mime_errors(CONTENT):
+            return decode(found[0])
 
 
 def load(profile, account, parts):
