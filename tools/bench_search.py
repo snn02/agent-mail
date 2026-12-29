@@ -4,6 +4,7 @@ from contextlib import contextmanager, redirect_stdout, redirect_stderr
 from datetime import date, timedelta
 from pathlib import Path
 import io
+import importlib.util
 import hashlib
 import json
 import sys
@@ -167,10 +168,17 @@ def run(cli, mode):
 
 if __name__ == "__main__":
     require(len(sys.argv) == 2)
-    sys.path.insert(0, str(Path(sys.argv[1]).resolve(strict=True)))
+    # Load only the requested package. A Windows runtime also contains
+    # native extensions for its own interpreter, not necessarily ours.
+    init = (Path(sys.argv[1]) / "agent_mail" / "__init__.py").resolve(strict=True)
+    spec = importlib.util.spec_from_file_location("agent_mail", init)
+    package = importlib.util.module_from_spec(spec)
+    sys.modules["agent_mail"] = package
+    spec.loader.exec_module(package)
     import agent_mail.cli
     import agent_mail.settings
 
+    require(Path(agent_mail.__file__).resolve() == init)
     control, total = run(agent_mail, "full")
     if agent_mail.VERSION != "1.12.0":
         fast, used = run(agent_mail, "fast")
