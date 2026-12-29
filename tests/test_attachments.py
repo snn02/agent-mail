@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import itertools
 import os
@@ -342,6 +343,59 @@ class AttachmentTests(unittest.TestCase):
                 self.listing(4)
                 self.save(4, name="report.zip")
                 self.assertEqual(list(self.other.iterdir()), [])
+
+    def test_quoted_words(self):
+        self.init()
+        payload = report()
+
+        def word(text):
+            return "=?utf-8?B?" + base64.b64encode(text.encode()).decode() + "?="
+
+        for n, value in enumerate(
+            (
+                word(NAME),
+                word("Отчёт ") + "\r\n " + word("за май.zip"),
+                word("Отчёт за май") + ".zip",
+                "=?windows-1251?Q?=CE=F2=F7=B8=F2_=E7=E0_=EC=E0=E9.zip?=",
+            )
+        ):
+            with self.subTest(n=n):
+                headers = (
+                    f'Content-Type: application/zip; name="{value}"\r\n'
+                    f'Content-Disposition: attachment;\r\n filename="{value}"; size=172\r\n'
+                    "Content-Transfer-Encoding: base64\r\n\r\n"
+                )
+                self.items[2] = headers.encode() + base64.b64encode(payload)
+                self.assertEqual(
+                    self.listing(),
+                    {"attachments": [{"name": NAME, "ambiguous": False}]},
+                )
+                self.save()
+                self.assertEqual(Path(OUTPUT).read_bytes(), payload)
+                Path(OUTPUT).unlink()
+
+    def test_quoted_words_reject(self):
+        self.init()
+        for value in (
+            "=?utf-8?b?!!!!?=",
+            "=?utf-8?q?aa=XX?=",
+            "=?utf-8?q?=FF?=",
+            "=?utf-8?q?file=3Astream?=",
+            "=?utf-8?q?=2E=2E=2Ffile?=",
+            "=?utf-8?q?file=0A.zip?=",
+            "=?utf-8?b?Lw==?=",
+            "=?utf-8?q?foo?= suffix",
+            "=?unknown?q?foo?=",
+            '=?utf-8?q?file.zip?="; FILENAME="other.zip',
+            '=?utf-8?q?file.zip?="; comment="=?utf-8?q?foo?=',
+        ):
+            with self.subTest(value=value):
+                self.items[2] = (
+                    f'Content-Disposition: attachment; filename="{value}"\r\n\r\nabc'.encode()
+                )
+                self.listing(4)
+                self.save(4)
+                self.assertFalse(Path(OUTPUT).exists())
 
     def test_unsafe_mime(self):
         for raw in [
