@@ -307,8 +307,17 @@ def recipient_contains(msg, field, target):
         raise Skipped("invalid_recipient") from None
 
 
-def metadata(client, profile, name, parts, *, large_headers=False, recipient=None):
-    extra = " TO" if recipient else ""
+def metadata(
+    client,
+    profile,
+    name,
+    parts,
+    *,
+    large_headers=False,
+    recipient=None,
+    include_cc=False,
+):
+    extra = " TO CC" if include_cc else " TO" if recipient else ""
     folder, validity, uid, since, before = parts
     head, size, seen = peek(
         client,
@@ -405,10 +414,23 @@ def search(
     obj = read_json(path)
     require(
         set(obj)
-        <= {"folder", "since", "before", "limit", "from", "subject", "cursor", "to"}
+        <= {
+            "folder",
+            "since",
+            "before",
+            "limit",
+            "from",
+            "subject",
+            "cursor",
+            "to",
+            "include_cc",
+        }
     )
     require("cursor" not in obj or obj["cursor"])
     recipient = address(obj.pop("to")) if "to" in obj else None
+    require("include_cc" not in obj or recipient, "Для include_cc нужен to.")
+    include_cc = obj.pop("include_cc", False)
+    require(isinstance(include_cc, bool))
     cursor = obj.pop("cursor", "")
     require(isinstance(cursor, str))
     require(
@@ -450,7 +472,7 @@ def search(
     require(not diagnostics or "from" in rule, "Для --diagnostics нужен фильтр from.")
     filters = [rule, config["limit"]]
     if recipient:
-        filters.append(["to", recipient])
+        filters.append(["to", recipient, include_cc])
     if fast_from:
         require("from" in rule, "Для --fast-from нужен точный from.")
         filters.append("fast-from")
@@ -530,12 +552,19 @@ def search(
                     (folder, validity, uid, since, before),
                     large_headers=large_headers,
                     recipient=recipient,
+                    include_cc=include_cc,
                 )
                 if matches(rule, row["from"], row["subject"]):
                     if recipient:
-                        if not recipient_contains(headers, "to", recipient):
+                        direct = recipient_contains(headers, "to", recipient)
+                        copy = include_cc and recipient_contains(
+                            headers, "cc", recipient
+                        )
+                        if not (direct or copy):
                             continue
-                        row["matched_recipient"] = "to"
+                        row["matched_recipient"] = (
+                            "both" if direct and copy else "to" if direct else "cc"
+                        )
                     out["messages"].append(row)
                 elif diagnostics and matches(
                     {"subject": rule.get("subject", "")}, "", row["subject"]
