@@ -211,6 +211,42 @@ class HistoryCLI(unittest.TestCase):
     def search(self, expected=0, **data):
         return self.call("search", "--config", "-", data=data, expected=expected)
 
+    def test_zip_history_limit(self):
+        from email.message import EmailMessage
+        from email.policy import SMTP
+        from io import BytesIO
+        from zipfile import ZipFile
+
+        buf = BytesIO()
+        with ZipFile(buf, "w") as archive:
+            archive.writestr("data", b"x" * 1_500_000)
+        msg = EmailMessage(policy=SMTP)
+        msg.set_content("Report")
+        msg.add_attachment(
+            buf.getvalue(), maintype="application", subtype="zip", filename="report.zip"
+        )
+        raw = msg.as_bytes()
+        limit = 2 << 20
+        self.assertLess(len(raw), limit)
+        # Pad the MIME epilogue for byte-exact RFC822.SIZE boundaries.
+        padded = raw + b" " * (limit - len(raw))
+        msg.add_attachment(
+            b"x" * 50_000,
+            maintype="application",
+            subtype="octet-stream",
+            filename="second.bin",
+        )
+        self.assertGreater(len(msg.as_bytes()), limit)
+        self.fake({1: padded[:-1], 2: padded, 3: padded + b" ", 4: msg.as_bytes()})
+        page = self.search(expected=6)
+        self.assertEqual([r["size"] for r in page["messages"]], [limit, limit - 1])
+        self.assertEqual(len(page["errors"]), 2)
+        self.assertFalse(self.bodies)
+        self.fake({1: raw}, max_message_bytes=2_000_000)
+        self.assertGreater(len(raw), 2_000_000)
+        self.assertFalse(self.search(expected=6)["messages"])
+        self.assertFalse(self.bodies)
+
     def test_search_pages(self):
         self.fake()
         out = self.search(limit=1)
