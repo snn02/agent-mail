@@ -4,7 +4,7 @@ from collections import Counter
 import imaplib
 from contextlib import contextmanager
 import unicodedata
-from .inbox import mailbox, checked, MONTHS, matches
+from .inbox import mailbox, checked, MONTHS, matches, sender_address
 from email import policy
 from email.errors import MessageError
 from email.parser import BytesParser
@@ -237,15 +237,7 @@ def metadata(client, profile, name, parts):
     try:
         msg = BytesParser(policy=policy.default).parsebytes(head, headersonly=True)
         expect(not msg.defects)
-        origin = msg["From"]
-        sender = (
-            origin.addresses[0].addr_spec
-            if origin
-            and len(origin.addresses) == 1
-            and len(msg.get_all("From")) == 1
-            and not origin.defects
-            else ""
-        )
+        sender = sender_address(msg)
         row = {
             "id": reference(profile, name, *parts),
             "folder": folder,

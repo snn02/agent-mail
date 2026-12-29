@@ -3,6 +3,9 @@ import hashlib
 import imaplib
 import json
 import re
+import quopri
+import unicodedata
+from email.errors import InvalidHeaderDefect, MessageError
 import sqlite3
 from contextlib import closing, contextmanager
 from email import policy
@@ -10,7 +13,7 @@ from email.parser import BytesParser
 from pathlib import Path
 
 from .credentials import password_from_windows, tls_context
-from .settings import home, Problem, require, credential_for, modern
+from .settings import address, home, Problem, require, credential_for, modern
 
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
@@ -51,6 +54,97 @@ def search_args(config):
     if len(senders) == 1 and None not in senders:
         args += ["FROM", '"' + senders.pop() + '"']
     return args
+
+
+# Compatibility is limited to a display name made entirely of quoted
+# encoded words. Never use a decoded name as the address.
+_QUOTED_FROM = re.compile(r'"([^"\\]+)"[ \t]+<([^<>\s]+)>', re.ASCII)
+_WORD = re.compile(
+    r"=\?(utf-8|windows-1251|cp1251)\?([bq])\?([!-~]+)\?=", re.I | re.ASCII
+)
+
+
+def _quoted_display(value):
+    words = re.split(r"[ \t]+", value)
+    require(1 <= len(words) <= 16)
+    pieces = []
+    charset = None
+    for word in words:
+        match = _WORD.fullmatch(word)
+        require(match)
+        encoding, mode, payload = match.groups()
+        encoding = encoding.lower()
+        require(charset in (None, encoding))
+        charset = encoding
+        if mode.lower() == "b":
+            data = base64.b64decode(payload, validate=True)
+            require(base64.b64encode(data).decode("ascii") == payload)
+        else:
+            require(
+                "?" not in payload and not re.search(r"=(?![a-fA-F0-9]{2})", payload)
+            )
+            data = quopri.decodestring(payload.encode("ascii"), header=True)
+        pieces.append(data.decode(encoding, "strict"))
+    return "".join(pieces)
+
+
+def sender_address(msg):
+    raw = [v for k, v in msg.raw_items() if k.lower() == "from"]
+    if len(raw) != 1 or not raw[0] or raw[0].count("@") != 1:
+        return ""
+    try:
+        origin = msg["From"]
+        if (
+            len(origin.addresses) != 1
+            or len(origin.groups) != 1
+            or origin.groups[0].display_name is not None
+        ):
+            return ""
+        box = origin.addresses[0]
+        display = box.display_name
+        if any(
+            c in "@<>\ufffd" or unicodedata.category(c) in {"Cc", "Cf", "Cs"}
+            for c in display
+        ):
+            return ""
+        addr = box.addr_spec
+        if not origin.defects:
+            return addr if addr.isascii() and addr in raw[0] else ""
+        if (
+            len(raw[0]) > 2048
+            or not raw[0].isascii()
+            or not all(
+                isinstance(d, InvalidHeaderDefect)
+                and str(d)
+                in {
+                    "encoded word inside quoted string",
+                    "missing trailing whitespace after encoded-word",
+                }
+                for d in origin.defects
+            )
+        ):
+            return ""
+        wire = re.sub(r"\r?\n(?=[ \t])", "", raw[0]).strip(" \t")
+        match = _QUOTED_FROM.fullmatch(wire)
+        if (
+            not match
+            or address(match[2]) != addr
+            or not display.strip()
+            or "=?" in display
+        ):
+            return ""
+        return addr if _quoted_display(match[1]) == display else ""
+    except (
+        Problem,
+        ValueError,
+        TypeError,
+        AttributeError,
+        IndexError,
+        LookupError,
+        RecursionError,
+        MessageError,
+    ):
+        return ""
 
 
 def matches(rule, sender, subject):
@@ -127,15 +221,7 @@ def scan(client, profile, config, db, preview=False, raw=False):
             msg = BytesParser(policy=policy.default).parsebytes(
                 headers, headersonly=True
             )
-            origin = msg["From"]
-            sender = (
-                origin.addresses[0].addr_spec
-                if origin
-                and len(origin.addresses) == 1
-                and len(msg.get_all("From")) == 1
-                and not origin.defects
-                else ""
-            )
+            sender = sender_address(msg)
             subject = str(msg.get("Subject", ""))
             found = [r["id"] for r in config["filters"] if matches(r, sender, subject)]
             if len(found) > 1:
