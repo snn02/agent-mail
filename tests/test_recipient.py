@@ -603,3 +603,75 @@ class Recipient(unittest.TestCase):
         self.assertNotIn("encoded_at", page["cursor"])
         self.assertFalse((self.path.parents[1] / "receipts.sqlite3").exists())
         self.assertFalse((self.path.parents[1] / "drafts.sqlite3").exists())
+
+    def test_parentheses_bind_whole_repeated_address(self):
+        def wire(label):
+            name, tail = self.encoded_name(label).split(" ", 1)
+            return '"' + name + '" ' + tail
+
+        target = self.target
+        examples = [
+            f"Иван({target})",
+            f"({target.upper()}) Иван",
+            f"Иван, отдел ({target}) — проект",
+            f"'Иван ({target})'",
+            f"Иван ({target}) (группа)",
+            f"Иван ({target}) / Отдел",
+        ]
+        for label in examples:
+            with self.subTest(label=label):
+                field = wire(label)
+                self.fake(
+                    {
+                        1: self.sample("To: " + field),
+                        2: self.sample("To: other@example.org\r\nCc: " + field),
+                    }
+                )
+                for copies in (False, True):
+                    expected = ["cc", "to"] if copies else ["to"]
+                    page = self.search(to=target, include_cc=copies)
+                    self.assertEqual(
+                        [r["matched_recipient"] for r in page["messages"]], expected
+                    )
+                    self.assertEqual(
+                        page["messages"],
+                        self.fast("--diagnostics", include_cc=copies)["messages"],
+                    )
+                    self.assertNotIn(target, str(page))
+                self.assertFalse(self.search(to="different@example.org")["messages"])
+                self.assertFalse(self.bodies)
+
+    def test_parentheses_do_not_hide_another_mailbox(self):
+        target = self.target
+        for label in (
+            f"({target}) other@example.org",
+            f"({target})\u202e",
+            f"({target})\r\n",
+            f"({target}.test) Иван",
+            f"(x{target}) Иван",
+            f"({target}) ({target})",
+            f"({target}) =?bad",
+            f"({target})\u200b",
+            "(hidden-test-value@example.org) Иван",
+        ):
+            name, tail = self.encoded_name(label).split(" ", 1)
+            bad = '"' + name + '" ' + tail
+            self.fake(
+                {
+                    1: self.sample("To: " + target + ", " + bad),
+                    2: self.sample("To: " + target + "\r\nCc: " + bad),
+                }
+            )
+            for flags in ([], ["--fast-to"]):
+                out = self.call(
+                    "search",
+                    "--config",
+                    "-",
+                    "--diagnostics",
+                    *flags,
+                    data={"to": target, "include_cc": True},
+                    expected=6,
+                )
+                self.assertFalse(out["messages"])
+                self.assertEqual(out["diagnostics"]["invalid_recipient"], 2)
+                self.assertFalse(self.bodies)

@@ -315,9 +315,14 @@ def confirmed_recipient(item, box):
     ):
         raise RecipientError("encoded_name")
 
-    # Require a complete address at the end, never a substring or a second mailbox.
+    # There is exactly one @ and one independently verified literal mailbox.
+    # Parentheses delimit the entire repeat even inside a longer display label.
+    if re.search(re.escape(f"({addr})"), display, re.ASCII | re.IGNORECASE):
+        return addr
+
+    # Without these delimiters only allow the strict trailing form.
     text = display.strip(" ")
-    for left, right in (("(", ")"), ("<", ">"), ("'", "'"), ('"', '"'), ("", "")):
+    for left, right in (("<", ">"), ("'", "'"), ('"', '"'), ("", "")):
         length = len(addr) + len(left) + len(right)
         tail = text[-length:]
         if not tail.isascii() or tail.lower() != left + addr.lower() + right:
