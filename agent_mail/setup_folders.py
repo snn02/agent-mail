@@ -176,6 +176,8 @@ def describe(raw):
         "Скачивание вложений из истории — "
         + ("да" if settings.can_attach(obj) else "нет")
     )
+    if p.get("allow_large_headers"):
+        tell("Поиск заголовков крупных писем — да")
     if settings.can_raw(obj):
         tell(settings.RAW_WARNING)
 
@@ -331,6 +333,7 @@ def wizard(name, restore):
                 for k in (
                     "allow_raw_messages",
                     "allow_attachments",
+                    "allow_large_headers",
                     "since",
                     "before",
                     "limit",

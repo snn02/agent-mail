@@ -263,3 +263,45 @@ class Search(unittest.TestCase):
         self.use_profile(policy={"allow_history": True, "limit": 25})
         page(2)
         self.imap.assert_not_called()
+
+    def large(self, expected=0, **data):
+        return self.call(
+            "search", "--large-headers", "--config", "-", data=data, expected=expected
+        )
+
+    def test_large_permissions(self):
+        for value in (False, 1, "yes", None):
+            self.fake(allow_large_headers=value)
+            self.large(2)
+        self.fake(allow_raw_messages=True, allow_attachments=True)
+        self.large(2)
+        self.search(expected=2, allow_large_headers=True)
+        self.use_profile(policy={"allow_large_headers": True})
+        self.large(2)
+        self.imap.assert_not_called()
+        self.password.assert_not_called()
+
+    def test_large_header_limits_and_reauthorization(self):
+        limit = 2 << 20
+        raw = self.message("Report").ljust(limit + 1, b" ")
+        self.fake(
+            {1: raw, 2: raw[:-1], 3: raw[:-2]},
+            allow_large_headers=True,
+            allow_attachments=True,
+        )
+        self.assertEqual(len(self.search(expected=6)["messages"]), 2)
+        small, exact, big = self.large()["messages"]
+        self.assertTrue(big["headers_only"])
+        for row in (exact, small):
+            self.assertNotIn("headers_only", row)
+        self.search(expected=2, cursor=self.large(limit=1)["cursor"], limit=1)
+        for command in ("get", "thread"):
+            self.call(command, "--id", big["id"], expected=4)
+        self.call("attachment", "--id", big["id"], "--list", expected=4)
+        self.fake({1: raw}, allow_large_headers=True, max_message_bytes=limit)
+        self.assertFalse(self.large(6)["messages"])
+        self.fake(
+            {1: b"Subject: " + b"a" * 16384 + b"\r\n\r\n"}, allow_large_headers=True
+        )
+        self.assertFalse(self.large(6)["messages"])
+        self.assertFalse(self.bodies)
