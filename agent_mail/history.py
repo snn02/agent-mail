@@ -475,7 +475,10 @@ def search(
     for start, end in intervals:
         period(profile, start, end)
     rule = config["filters"][0]
-    require(not diagnostics or "from" in rule, "Для --diagnostics нужен фильтр from.")
+    require(
+        not diagnostics or "from" in rule or recipient,
+        "Для --diagnostics нужен фильтр from или to.",
+    )
     filters = [rule, config["limit"]]
     if recipient:
         filters.append(["to", recipient, include_cc])
@@ -522,6 +525,12 @@ def search(
         out["selection"] = "server_to_cc" if include_cc else "server_to"
     if diagnostics:
         counts = {"missing_from": 0, "invalid_from": 0, "different_from": 0}
+        if "from" not in rule:
+            counts = {}
+        if recipient:
+            counts.update(
+                missing_recipient=0, invalid_recipient=0, different_recipient=0
+            )
         out["diagnostics"] = counts
     checkpoint = {}
     with session(profile, out, checkpoint=checkpoint) as client:
@@ -583,6 +592,15 @@ def search(
                             headers, "cc", recipient
                         )
                         if not (direct or copy):
+                            if diagnostics:
+                                present = "to" in headers or (
+                                    include_cc and "cc" in headers
+                                )
+                                counts[
+                                    "different_recipient"
+                                    if present
+                                    else "missing_recipient"
+                                ] += 1
                             continue
                         row["matched_recipient"] = (
                             "both" if direct and copy else "to" if direct else "cc"
