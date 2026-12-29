@@ -247,6 +247,55 @@ class HistoryCLI(unittest.TestCase):
         self.assertFalse(self.search(expected=6)["messages"])
         self.assertFalse(self.bodies)
 
+    def test_diagnostics(self):
+        target = self.message("Report")
+        self.fake(
+            {
+                1: target,
+                2: target.replace(b"user@", b"private@"),
+                3: target.replace(b"From:", b"Other:"),
+                4: target.replace(b"From:", b"From: hidden@example.org\r\nFrom:"),
+                5: self.message("Other").replace(b"user@", b"different@"),
+                6: target.replace(b"user@", b"excluded@"),
+            }
+        )
+        self.excluded.add(6)
+        query = {"from": "user@example.org", "subject": "report"}
+        normal = self.search(**query)
+        self.assertEqual(
+            set(normal), {"messages", "errors", "more", "cursor", "since", "before"}
+        )
+        self.assertEqual(len(normal["messages"]), 1)
+        result = self.call("search", "--config", "-", "--diagnostics", data=query)
+        self.assertEqual(
+            result.pop("diagnostics"),
+            {"different_from": 1, "missing_from": 1, "invalid_from": 1},
+        )
+        self.assertEqual(normal, result)
+        self.assertFalse(self.bodies)
+        self.assertNotIn("private", str(result))
+        self.imap.reset_mock()
+        self.call("search", "--diagnostics", "--config", "-", data={}, expected=2)
+        self.imap.assert_not_called()
+
+    def test_diagnostics_page(self):
+        self.fake({i: self.message("Report") for i in [1, 2, 3]})
+        self.items[2] = self.items[2].replace(b"user@", b"private@")
+        query = {"from": "user@example.org", "limit": 1}
+        first = self.call("search", "--config", "-", "--diagnostics", data=query)
+        self.assertTrue(first["more"])
+        self.assertEqual(first["diagnostics"]["different_from"], 0)
+        second = self.call(
+            "search",
+            "--config",
+            "-",
+            "--diagnostics",
+            data=query | {"cursor": first["cursor"]},
+        )
+        self.assertEqual(second["diagnostics"]["different_from"], 1)
+        self.assertFalse(second["more"])
+        self.assertFalse(self.bodies)
+
     def test_search_pages(self):
         self.fake()
         out = self.search(limit=1)

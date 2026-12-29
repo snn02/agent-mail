@@ -139,6 +139,11 @@ def parse(argv):
             )
         if name == "search":
             p.add_argument(
+                "--diagnostics",
+                action="store_true",
+                help="с фильтром from показать счётчики пропусков на странице без заголовков пропущенных писем",
+            )
+            p.add_argument(
                 "--config",
                 required=True,
                 help="JSON поиска или - для stdin, например {}",
@@ -239,7 +244,9 @@ def run(args):
         if cmd == "folders":
             output = history.folders(profile)
         elif cmd == "search":
-            output = history.search(profile, args.account, args.config)
+            output = history.search(
+                profile, args.account, args.config, diagnostics=args.diagnostics
+            )
         else:
             output = history.thread(profile, args.account, args.id)
         emit(output)

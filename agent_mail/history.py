@@ -267,7 +267,7 @@ def metadata(client, profile, name, parts):
         raise Skipped("Не удалось разобрать заголовок.", 4) from None
 
 
-def search(profile, name, path):
+def search(profile, name, path, *, diagnostics=False):
     names = authorized_folders(profile)
     obj = read_json(path)
     require(
@@ -300,6 +300,7 @@ def search(profile, name, path):
         raise Problem("Запросите период до 366 дней.")
     period(profile, since, before)
     rule = config["filters"][0]
+    require(not diagnostics or "from" in rule, "Для --diagnostics нужен фильтр from.")
     filters = [rule, config["limit"]]
     if cursor:
         saved = resolve(profile, name, cursor, filters)
@@ -312,6 +313,9 @@ def search(profile, name, path):
         "since": str(since),
         "before": str(before),
     }
+    if diagnostics:
+        counts = {"missing_from": 0, "invalid_from": 0, "different_from": 0}
+        out["diagnostics"] = counts
     with session(profile, out) as client:
         validity = examine(client, folder)
         if cursor:
@@ -326,11 +330,21 @@ def search(profile, name, path):
                 remaining = uid
                 break
             try:
-                row, _ = metadata(
+                row, headers = metadata(
                     client, profile, name, (folder, validity, uid, since, before)
                 )
                 if matches(rule, row["from"], row["subject"]):
                     out["messages"].append(row)
+                elif diagnostics and matches(
+                    {"subject": rule.get("subject", "")}, "", row["subject"]
+                ):
+                    # Only classify otherwise matching headers on this page.
+                    if row["from"]:
+                        counts["different_from"] += 1
+                    elif "From" in headers:
+                        counts["invalid_from"] += 1
+                    else:
+                        counts["missing_from"] += 1
             except Skipped:
                 out["errors"].append("Не удалось проверить письмо в пределах лимитов.")
         if remaining:
