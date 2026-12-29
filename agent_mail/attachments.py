@@ -133,6 +133,31 @@ def validate(condition):
         raise Problem(BAD, 4)
 
 
+def check_headers(part):
+    for key in ("Content-Disposition", "Content-Type", "Content-Transfer-Encoding"):
+        values = part.get_all(key, [])
+        validate(len(values) <= 1)
+        if not values:
+            continue
+        header = values[0]
+        validate(not header.defects)
+        if key == "Content-Transfer-Encoding":
+            continue
+        # The mapping alone loses duplicate parameters that differ only by case.
+        keys = [k.casefold() for k, _ in part.get_params(header=key, failobj=[])[1:]]
+        validate(len(keys) == len(set(keys)))
+        attr = "filename" if key == "Content-Disposition" else "name"
+        if attr in header.params and part.get_content_disposition() == "attachment":
+            value = header.params[attr]
+            # Do not silently strip whitespace, substitute invalid bytes or
+            # reinterpret delimiters introduced by a decoder.
+            validate(
+                filename_ok(value)
+                and "\ufffd" not in value
+                and value == part.get_param(attr, header=key)
+            )
+
+
 def candidates(raw):
     root = BytesParser(policy=policy.default).parsebytes(raw)
     files = {}
@@ -142,15 +167,7 @@ def candidates(raw):
         part, depth = pending.pop()
         count += 1
         validate(depth <= 16 and count <= 256 and not part.defects)
-        for key in ("Content-Disposition", "Content-Type", "Content-Transfer-Encoding"):
-            values = part.get_all(key, [])
-            validate(len(values) <= 1 and not any(h.defects for h in values))
-            if values and key != "Content-Transfer-Encoding":
-                # Keep the pairs: converting to a mapping can hide case variants.
-                keys = [
-                    k.casefold() for k, _ in part.get_params(header=key, failobj=[])[1:]
-                ]
-                validate(len(keys) == len(set(keys)))
+        check_headers(part)
         if part.get_content_maintype() == "message":
             continue
         disposition = part.get_content_disposition()

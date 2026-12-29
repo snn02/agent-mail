@@ -318,6 +318,27 @@ class AttachmentTests(unittest.TestCase):
         self.assertIn(b"filename*1*", raw)
         self.assertEqual(attachments.extract(raw, long), b"other")
 
+    def test_mime_rejections_do_not_write(self):
+        self.init()
+        for header in (
+            "filename=report.zip; FILENAME=report.zip",
+            "filename=report.zip; filename*=utf-8''other.zip",
+            "filename*=utf-8''..%5Cescape.zip",
+            "filename*=utf-8''file%3Astream",
+            "filename*=utf-8''file%00.zip",
+            "filename*=utf-8''%EF%BF%BD.zip",
+            'filename=" report.zip "',
+            'filename="CON.zip"',
+            'filename="report.zip"\r\nContent-Disposition: attachment; filename=report.zip',
+        ):
+            with self.subTest(header=header):
+                self.items[2] = (
+                    "Content-Disposition: attachment; " + header + "\r\n\r\nabc"
+                ).encode()
+                self.listing(4)
+                self.save(4, name="report.zip")
+                self.assertEqual(list(self.other.iterdir()), [])
+
     def test_unsafe_mime(self):
         for raw in [
             email(["../report"]).as_bytes(),
