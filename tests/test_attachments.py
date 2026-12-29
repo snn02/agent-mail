@@ -195,6 +195,31 @@ class AttachmentTests(unittest.TestCase):
             self.save(2)
         self.imap.assert_not_called()
 
+    def test_failed_flush_and_close(self):
+        from contextlib import contextmanager
+        from tempfile import NamedTemporaryFile
+
+        self.init()
+
+        @contextmanager
+        def fail(**kw):
+            with NamedTemporaryFile(**kw) as file:
+                if stage == "flush":
+                    with patch.object(file, "flush", side_effect=OSError):
+                        yield file
+                else:
+                    yield file
+            if stage == "close":
+                raise OSError
+
+        for stage in ("flush", "close"):
+            with (
+                self.subTest(stage=stage),
+                patch("agent_mail.attachments.tempfile.NamedTemporaryFile", fail),
+            ):
+                self.save(1)
+                self.assertEqual(list(self.other.iterdir()), [])
+
     def test_failed_write(self):
         self.init()
         with patch("agent_mail.attachments.os.fsync", side_effect=OSError):
@@ -214,6 +239,19 @@ class AttachmentTests(unittest.TestCase):
             self.save(2)
         self.assertEqual(Path(OUTPUT).read_bytes(), b"existing")
         self.assertEqual(list(self.other.iterdir()), [Path(OUTPUT).absolute()])
+
+    def test_mime_parameters(self):
+        for fields in (
+            b'Content-Disposition: attachment; filename="a.zip"; FILENAME="b.zip"',
+            b'Content-Disposition: attachment; filename="a.zip"\r\nContent-Type: application/zip; name="a.zip"; NAME="b.zip"',
+            b'Content-Disposition: attachment; filename="a.zip"\r\nContent-Type: application/zip; name="b.zip"',
+        ):
+            with self.assertRaises(Problem):
+                attachments.extract(fields + b"\r\n\r\nabc", "a.zip")
+        long = "Файл" * 20 + ".zip"
+        raw = email([long]).as_bytes()
+        self.assertIn(b"filename*1*", raw)
+        self.assertEqual(attachments.extract(raw, long), b"other")
 
     def test_unsafe_mime(self):
         for raw in [

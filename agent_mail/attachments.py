@@ -109,25 +109,23 @@ def publish(value, data):
 def write_new(value, data):
     # Stage only complete decoded bytes in the same directory. Never replace.
     path = destination(value)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-        temp = Path(f.name)
-        try:
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+            temp = Path(f.name)
             if f.write(data) != len(data):
                 raise OSError
             f.flush()
             os.fsync(f.fileno())
-        except BaseException:
-            f.close()
-            temp.unlink(missing_ok=True)
-            raise
-    try:
         require(destination(value) == path, PATH_ERROR)
         if os.name == "nt":
             os.rename(temp, path)  # On Windows rename fails if the destination exists.
+            temp = None
         else:
             os.link(temp, path)
     finally:
-        temp.unlink(missing_ok=True)
+        if temp is not None:
+            temp.unlink(missing_ok=True)
 
 
 def validate(condition):
@@ -147,6 +145,12 @@ def candidates(raw):
         for key in ("Content-Disposition", "Content-Type", "Content-Transfer-Encoding"):
             values = part.get_all(key, [])
             validate(len(values) <= 1 and not any(h.defects for h in values))
+            if values and key != "Content-Transfer-Encoding":
+                # Keep the pairs: converting to a mapping can hide case variants.
+                keys = [
+                    k.casefold() for k, _ in part.get_params(header=key, failobj=[])[1:]
+                ]
+                validate(len(keys) == len(set(keys)))
         if part.get_content_maintype() == "message":
             continue
         disposition = part.get_content_disposition()
