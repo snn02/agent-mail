@@ -21,9 +21,9 @@ def require(condition, reason):
 
 
 BASELINE = (
-    "v1.10.0",
+    "v1.11.0",
     "agent-mail-windows-x64.zip",
-    "a470cbe57695a4f403a5fd674b70eee85874e577a58f707c0c6b5cfe5f90304f",
+    "40908dfe9ba7459c7d628f7f189727814084f61625dfc8d32d01116428768170",
 )
 
 PRE_DRAFTS = (
@@ -534,42 +534,25 @@ def exercise(base, package, previous, old_version, pwsh, unsupported):
     download = profile.with_name("download.json")
     download_data = json.loads(archive_bytes)
     download_data["policy"]["allow_attachments"] = True
-    download.write_text(json.dumps(download_data), encoding="utf-8")
+    download_bytes = json.dumps(download_data).encode()
+    download.write_bytes(download_bytes)
     for expected in (version, old_version):
         folder = check(expected)
-        if backup.exists():
-            for profile_name, allowed in (
-                ("download", True),
-                ("history", False),
-                ("legacy", False),
-            ):
-                info = json.loads(
-                    run(folder, "doctor", "--account", profile_name, "--attachments")
-                )
-                require(
-                    info["attachments"] is allowed
-                    and ("warning" in info) == info["raw"],
-                    "Unexpected download rights",
-                )
-        else:
-            if old_version == "1.10.0":
-                refused = subprocess.run(
-                    [str(folder / "agent-mail.cmd"), "doctor", "--account", "download"],
-                    capture_output=True,
-                    env=env,
-                    cwd=base,
-                    timeout=30,
-                )
-                require(
-                    refused.returncode == 2 and not refused.stdout,
-                    "Previous client accepted unknown permissions",
-                )
-            download.write_bytes(archive_bytes)
-            require(
-                not json.loads(run(folder, "doctor", "--account", "download"))["raw"],
-                "Rollback changed Raw",
+        for profile_name, allowed, raw in (
+            ("download", True, False),
+            ("history", False, False),
+            ("legacy", False, True),
+        ):
+            info = json.loads(
+                run(folder, "doctor", "--account", profile_name, "--attachments")
             )
-
+            require(
+                info["attachments"] is allowed
+                and info["raw"] is raw
+                and ("warning" in info) == raw,
+                "Unexpected download rights",
+            )
+        require(download.read_bytes() == download_bytes, "Download profile changed")
         check_files()
         check_diagnostics(folder, base, env)
         verify_skill()
