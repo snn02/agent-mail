@@ -21,9 +21,9 @@ def require(condition, reason):
 
 
 BASELINE = (
-    "v1.12.0",
+    "v1.13.0",
     "agent-mail-windows-x64.zip",
-    "9583e0902f7cb5df0e1606445253b3822724ec26038f97ad110aad30abbeb416",
+    "400b8deeba6646bcb8d430fc1072b430151df04ec56526090e45a819024369b8",
 )
 
 PRE_DRAFTS = (
@@ -525,49 +525,21 @@ def exercise(base, package, previous, old_version, pwsh, unsupported):
     large.write_bytes(large_bytes)
     for expected in (version, old_version):
         folder = check(expected)
-        probe = subprocess.run(
-            [
-                str(folder / "agent-mail.cmd"),
-                "doctor",
-                "--account",
-                "large",
-                "--history",
-            ],
-            capture_output=True,
-            timeout=30,
-            cwd=base,
-            env=env,
+        disabled = profile.with_name("disabled.json")
+        disabled_bytes = json.dumps(
+            large_data
+            | {"policy": large_data["policy"] | {"allow_large_headers": False}}
+        ).encode()
+        disabled.write_bytes(disabled_bytes)
+        for account_name in ("large", "disabled"):
+            probe = json.loads(
+                run(folder, "doctor", "--account", account_name, "--history")
+            )
+            require(probe["history"] is True, "History unavailable")
+        require(
+            disabled.read_bytes() == disabled_bytes,
+            "Disabled large message policy changed",
         )
-        if expected == version:
-            require(
-                probe.returncode == 0 and json.loads(probe.stdout)["history"],
-                "History unavailable",
-            )
-        else:
-            require(
-                probe.returncode == 2 and not probe.stdout,
-                "Old client accepted new policy",
-            )
-            disabled = profile.with_name("disabled.json")
-            large_data["policy"]["allow_large_headers"] = False
-            disabled.write_bytes(json.dumps(large_data).encode())
-            denied = subprocess.run(
-                [
-                    str(folder / "agent-mail.cmd"),
-                    "doctor",
-                    "--account",
-                    "disabled",
-                    "--history",
-                ],
-                capture_output=True,
-                timeout=30,
-                cwd=base,
-                env=env,
-            )
-            require(
-                denied.returncode == 2 and not denied.stdout,
-                "Old client accepted disabled new policy",
-            )
         require(large.read_bytes() == large_bytes, "Large message policy changed")
         for profile_name, allowed, raw in (
             ("download", True, False),
