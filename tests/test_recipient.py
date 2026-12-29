@@ -532,10 +532,52 @@ class Recipient(unittest.TestCase):
 
         name, tail = self.encoded_name("Иван (" + self.target + ")").split(" ", 1)
         quoted = '"' + name + '" ' + tail
-        self.fake({1: self.sample("To: " + quoted)})
-        page = self.fast("--diagnostics")
-        self.assertEqual(len(page["messages"]), 1)
-        self.assertNotIn("recipient_errors", page)
+        wrong = self.encoded_name("Иван (hidden-test-value@example.org)").split(" ", 1)[
+            0
+        ]
+        conflict = '"' + wrong + '" ' + tail
+        self.fake(
+            {
+                1: self.sample("To: " + quoted),
+                2: self.sample("To: other@example.org\r\nCc: " + quoted),
+                3: self.sample("To: " + quoted + "\r\nCc: " + quoted),
+            }
+        )
+        for copies, expected in ((False, ["to", "to"]), (True, ["both", "cc", "to"])):
+            local = self.call(
+                "search",
+                "--config",
+                "-",
+                "--diagnostics",
+                data={"to": self.target, "include_cc": copies},
+            )
+            fast = self.fast("--diagnostics", include_cc=copies)
+            self.assertEqual(
+                [r["matched_recipient"] for r in local["messages"]], expected
+            )
+            self.assertEqual(local["messages"], fast["messages"])
+            for page in (local, fast):
+                self.assertNotIn("recipient_errors", page)
+                self.assertNotIn(self.target, str(page))
+        self.fake(
+            {
+                1: self.sample("To: " + quoted + "\r\nCc: " + conflict),
+                2: self.sample("To: " + quoted + ", " + conflict),
+            }
+        )
+        for flags in ([], ["--fast-to"]):
+            page = self.call(
+                "search",
+                "--config",
+                "-",
+                "--diagnostics",
+                *flags,
+                data={"to": self.target, "include_cc": True},
+                expected=6,
+            )
+            self.assertFalse(page["messages"])
+            self.assertEqual(page["recipient_errors"], {"encoded_at": 2})
+        self.assertFalse(self.bodies)
         raw = ("From: " + quoted + "\r\n\r\n").encode()
         self.assertEqual(sender_address(parse_headers(raw)), "")
 
