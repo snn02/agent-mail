@@ -133,6 +133,70 @@ def validate(condition):
         raise Problem(BAD, 4)
 
 
+# Inspect the wire form before trusting parameters merged by the MIME parser.
+PARAMETER = re.compile(
+    r';[ \t]*([a-z0-9_*-]+)[ \t]*=[ \t]*(?:"([^"\\]*)"|([^ \t;\\"]+))[ \t]*',
+    re.I | re.ASCII,
+)
+
+
+def wire_parameters(part, key):
+    raw = next(v for k, v in part.raw_items() if k.lower() == key.lower())
+    validate(len(raw) <= 8192 and raw.isascii())
+    text = re.sub(r"\r?\n(?=[ \t])", "", raw).strip(" \t")
+    pos = text.find(";")
+    validate(pos > 0 and "=?" not in text[:pos])
+    params = {}
+    while pos < len(text):
+        param = PARAMETER.match(text, pos)
+        validate(param)
+        name, quoted, token = param.groups()
+        name = name.lower()
+        validate(name not in params)
+        params[name] = (quoted, token)
+        pos = param.end()
+    return params
+
+
+def check_segments(params, field):
+    # Reject gaps, duplicate indices and filename= mixed with filename*1=.
+    names = [k for k in params if k == field or k.startswith(field + "*")]
+    if names in ([field], [field + "*"]):
+        return
+    indices = []
+    for name in names:
+        segment = re.fullmatch(field + r"\*(0|[1-9][0-9]{0,2})\*?", name)
+        validate(segment)
+        indices.append(int(segment[1]))
+    validate(indices and sorted(indices) == list(range(len(indices))))
+
+
+def check_headers(part):
+    for key in ("Content-Disposition", "Content-Type", "Content-Transfer-Encoding"):
+        values = part.get_all(key, [])
+        validate(len(values) <= 1)
+        if not values:
+            continue
+        header = values[0]
+        validate(not header.defects)
+        if key == "Content-Transfer-Encoding":
+            continue
+        # The mapping alone loses duplicate parameters that differ only by case.
+        keys = [k.casefold() for k, _ in part.get_params(header=key, failobj=[])[1:]]
+        validate(len(keys) == len(set(keys)))
+        attr = "filename" if key == "Content-Disposition" else "name"
+        if attr in header.params and part.get_content_disposition() == "attachment":
+            check_segments(wire_parameters(part, key), attr)
+            value = header.params[attr]
+            # Do not silently strip whitespace, substitute invalid bytes or
+            # reinterpret delimiters introduced by a decoder.
+            validate(
+                filename_ok(value)
+                and "\ufffd" not in value
+                and value == part.get_param(attr, header=key)
+            )
+
+
 def candidates(raw):
     root = BytesParser(policy=policy.default).parsebytes(raw)
     files = {}
@@ -142,15 +206,7 @@ def candidates(raw):
         part, depth = pending.pop()
         count += 1
         validate(depth <= 16 and count <= 256 and not part.defects)
-        for key in ("Content-Disposition", "Content-Type", "Content-Transfer-Encoding"):
-            values = part.get_all(key, [])
-            validate(len(values) <= 1 and not any(h.defects for h in values))
-            if values and key != "Content-Transfer-Encoding":
-                # Keep the pairs: converting to a mapping can hide case variants.
-                keys = [
-                    k.casefold() for k, _ in part.get_params(header=key, failobj=[])[1:]
-                ]
-                validate(len(keys) == len(set(keys)))
+        check_headers(part)
         if part.get_content_maintype() == "message":
             continue
         disposition = part.get_content_disposition()
