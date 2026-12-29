@@ -85,14 +85,25 @@ class SummaryProcess(unittest.TestCase):
                 self.assertTrue(
                     set(err) == {"error", "code"}
                     and err["code"] == code
-                    and isinstance(err["error"], str)
+                    and type(err["code"]) is int
+                    and err["error"]
+                    == {
+                        2: "Папка запрещена профилем.",
+                        4: "Ошибка IMAP. Проверьте папку и доступ к ней.",
+                        6: "Неполная сводка. Проверьте stop и reasons.",
+                    }[code]
                 )
             else:
                 self.assertFalse(child.stderr)
             if code not in (0, 6):
                 self.assertFalse(child.stdout)
                 return
-            return json.loads(child.stdout)
+            answer = json.loads(child.stdout)
+            self.assertTrue(type(answer["server_filter"]) is bool)
+            values = [answer[k] for k in ("pages", "matched", "different", "skipped")]
+            values.extend(answer["reasons"].values())
+            self.assertTrue(all(type(value) is int and value >= 0 for value in values))
+            return answer
 
     def test_complete_and_empty(self):
         for case, count in [("ok", 1), ("empty", 0)]:

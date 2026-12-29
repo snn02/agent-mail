@@ -16,6 +16,9 @@ target = "targetmarker@example.org"
 uids = {"mixed": [35, 34, 33, 3, 2, 1], "lost": [33, 1], "empty": []}.get(mode, [1])
 
 
+verified_fetches = []
+
+
 class Fake:
     def login(self, *args):
         return "OK", [b"ok"]
@@ -37,14 +40,15 @@ class Fake:
             return "OK", [" ".join(str(i) for i in uids if lo <= i <= hi).encode()]
         assert command == "fetch"
         uid = int(args[0])
-        if mode == "lost" and uid == 1:
-            raise OSError("disconnectmarker")
         section = (
             "HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO TO"
             + (" CC" if mode == "mixed" else "")
             + ")"
         )
         assert args[1] == f"(UID FLAGS RFC822.SIZE BODY.PEEK[{section}]<0.16385>)"
+        verified_fetches.append(uid)
+        if mode == "lost" and uid == 1:
+            raise OSError("disconnectmarker")
         to = target
         if mode == "mixed" and uid in (35, 34, 33):
             repeat = "othermarker@example.org" if uid == 33 else target
@@ -85,3 +89,5 @@ with (
     finally:
         expected = 0 if mode == "denied" else 2 if mode in ("mixed", "lost") else 1
         assert transport.call_count == secret.call_count == expected
+        # A partial result alone does not prove that the simulated break was reached.
+        assert verified_fetches == (uids if mode not in ("denied", "error") else [])
