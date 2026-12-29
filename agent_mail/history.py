@@ -121,6 +121,7 @@ def folders(profile):
 
 
 WINDOW = 32
+SERVER_WINDOW = 8192
 HEADER_LIMIT = 16384
 HISTORY_MAX = 2 << 20
 
@@ -151,12 +152,15 @@ def examine(client, folder):
     return number(client, "UIDVALIDITY")
 
 
-def candidates(client, low, high, since, before):
+def candidates(client, low, high, since, before, *, sender=None):
     def day(d):
         return f"{d.day:02}-{MONTHS[d.month - 1]}-{d.year:04}"
 
     if low > high:
         return []
+    # Only ASCII addresses accepted by settings.address reach this boundary.
+    extra = ("FROM", f'"{sender}"') if sender is not None else ()
+    cap = min(high - low + 1, SERVER_WINDOW if extra else WINDOW)
     data = checked(
         client.uid(
             "search",
@@ -168,14 +172,18 @@ def candidates(client, low, high, since, before):
             day(since),
             "BEFORE",
             day(before),
+            *extra,
         )
     )
     expect(
-        len(data) == 1 and isinstance(data[0], bytes) and len(data[0]) <= WINDOW * 11
+        len(data) == 1
+        and isinstance(data[0], bytes)
+        and len(data[0]) <= cap * 11
+        and (not extra or not data[0] or re.fullmatch(rb"[0-9]+(?: [0-9]+)*", data[0]))
     )
     tokens = data[0].split()
     expect(
-        len(tokens) <= WINDOW
+        len(tokens) <= cap
         and len(set(tokens)) == len(tokens)
         and all(
             re.fullmatch(rb"[1-9][0-9]{0,9}", s) and low <= int(s) <= high
@@ -258,7 +266,7 @@ def metadata(client, profile, name, parts):
         raise Skipped("Не удалось разобрать заголовок.", 4) from None
 
 
-def search(profile, name, path, *, diagnostics=False):
+def search(profile, name, path, *, diagnostics=False, fast_from=False):
     names = authorized_folders(profile)
     obj = read_json(path)
     require(
@@ -293,6 +301,9 @@ def search(profile, name, path, *, diagnostics=False):
     rule = config["filters"][0]
     require(not diagnostics or "from" in rule, "Для --diagnostics нужен фильтр from.")
     filters = [rule, config["limit"]]
+    if fast_from:
+        require("from" in rule, "Для --fast-from нужен точный from.")
+        filters.append("fast-from")
     if cursor:
         saved = resolve(profile, name, cursor, filters)
         require((saved[0], saved[3], saved[4]) == (folder, since, before))
@@ -304,6 +315,8 @@ def search(profile, name, path, *, diagnostics=False):
         "since": str(since),
         "before": str(before),
     }
+    if fast_from:
+        out["selection"] = "server_from"
     if diagnostics:
         counts = {"missing_from": 0, "invalid_from": 0, "different_from": 0}
         out["diagnostics"] = counts
@@ -314,10 +327,14 @@ def search(profile, name, path, *, diagnostics=False):
             high = saved[2]
         else:
             high = number(client, "UIDNEXT") - 1
-        low = max(1, high - WINDOW + 1)
+        width = SERVER_WINDOW if fast_from else WINDOW
+        low = max(1, high - width + 1)
         remaining = low - 1
-        for uid in candidates(client, low, high, since, before):
-            if len(out["messages"]) >= config["limit"]:
+        batch = candidates(
+            client, low, high, since, before, sender=rule["from"] if fast_from else None
+        )
+        for index, uid in enumerate(batch):
+            if index >= WINDOW or len(out["messages"]) >= config["limit"]:
                 remaining = uid
                 break
             try:

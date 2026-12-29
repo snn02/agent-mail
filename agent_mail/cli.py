@@ -139,6 +139,11 @@ def parse(argv):
             )
         if name == "search":
             p.add_argument(
+                "--fast-from",
+                action="store_true",
+                help="передать точный from серверу для ускорения. Сервер может пропустить письма. Для полной проверки ищите без этого флага",
+            )
+            p.add_argument(
                 "--diagnostics",
                 action="store_true",
                 help="с фильтром from показать счётчики пропусков за период на этой странице (нет From, неоднозначный или другой адрес). При more или errors пустая страница не означает отсутствие писем",
@@ -245,7 +250,11 @@ def run(args):
             output = history.folders(profile)
         elif cmd == "search":
             output = history.search(
-                profile, args.account, args.config, diagnostics=args.diagnostics
+                profile,
+                args.account,
+                args.config,
+                diagnostics=args.diagnostics,
+                fast_from=args.fast_from,
             )
         else:
             output = history.thread(profile, args.account, args.id)
