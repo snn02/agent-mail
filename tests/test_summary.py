@@ -4,8 +4,25 @@ import test_recipient
 
 
 class Summary(unittest.TestCase):
-    setUp = test_recipient.Recipient.setUp
-    tearDown = test_recipient.Recipient.tearDown
+    def setUp(self):
+        test_recipient.Recipient.setUp(self)
+        self.imap.return_value = self.session
+        self.session.__enter__.return_value = self.session
+        self.session.logout.return_value = ("BYE", [b"closed"])
+
+    def tearDown(self):
+        for method, args, kwargs in self.session.method_calls:
+            self.assertIn(
+                method, {"login", "select", "response", "uid", "logout", "shutdown"}
+            )
+            if method == "select":
+                self.assertIs(kwargs.get("readonly"), True)
+            if method == "uid":
+                self.assertIn(args[0], ("search", "fetch"))
+                if args[0] == "fetch":
+                    self.assertIn("BODY.PEEK[HEADER.FIELDS", args[2])
+        self.smtp.assert_not_called()
+
     use_profile = test_recipient.Recipient.use_profile
     fake = test_recipient.Recipient.fake
     message = staticmethod(test_recipient.Recipient.message)
@@ -150,3 +167,34 @@ class Summary(unittest.TestCase):
         self.fake({1: OSError("hidden-test-value")})
         self.summary(expected=4)
         self.assertEqual(self.imap.call_count, 2)
+
+    def test_wire_logout_failure(self):
+        import io
+        from test_protocol import Wire
+
+        class BrokenLogout(Wire):
+            def send(self, data):
+                if data.endswith(b" LOGOUT\r\n"):
+                    self.calls.append(b"LOGOUT")
+                    if self.mode == "timeout":
+                        raise TimeoutError("hidden-test-value")
+                    self.stream = io.BytesIO(
+                        data.split()[0] + b" NO hidden-test-value\r\n"
+                    )
+                    return
+                super().send(data)
+
+            def shutdown(self):
+                self.closed = True
+                super().shutdown()
+
+        self.fake()
+        for mode in ("timeout", "refused", "ok"):
+            wire = Wire() if mode == "ok" else BrokenLogout(mode)
+            self.imap.return_value = wire
+            result = self.summary(expected=0 if mode == "ok" else 6)
+            self.assertEqual(result["pages"], 1)
+            self.assertEqual(result["stop"], "end" if mode == "ok" else "failure")
+            self.assertEqual(wire.calls.count(b"LOGOUT"), 1)
+            if mode != "ok":
+                self.assertTrue(wire.closed)

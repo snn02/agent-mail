@@ -3,10 +3,12 @@
 from collections import Counter
 import imaplib
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import unicodedata
 from .inbox import (
     mailbox,
+    open_imap,
+    authenticate,
     checked,
     MONTHS,
     matches,
@@ -546,6 +548,22 @@ def classify(rule, row, headers, recipient, include_cc):
     return "matched"
 
 
+@contextmanager
+def summary_session(profile):
+    # IMAP4.__exit__ suppresses OSError and ignores the logout status.
+    # Close locally after a failure, never send a second LOGOUT.
+    client = open_imap(profile)
+    try:
+        authenticate(client, profile)
+        yield client
+        status, _ = client.logout()
+    except BaseException:
+        with suppress(OSError, imaplib.IMAP4.error):
+            client.shutdown()
+        raise
+    expect(status == "BYE")
+
+
 def summary(profile, name, path, *, fast_from, fast_to, **options):
     request = read_json(path)
     require("cursor" not in request, "Для сводки не передавайте cursor.")
@@ -721,7 +739,7 @@ def _search_page(
     checkpoint = {}
     # Ordinary search may expose a resumable partial page. Summary must stop on any session failure.
     transport = (
-        mailbox(profile)
+        summary_session(profile)
         if tally is not None
         else session(profile, out, checkpoint=checkpoint)
     )
