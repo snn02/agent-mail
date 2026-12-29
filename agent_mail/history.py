@@ -196,6 +196,10 @@ def candidates(client, low, high, since, before, *, sender=None):
 class Skipped(Problem):
     """Message exceeds limits or cannot be decoded."""
 
+    def __init__(self, reason):
+        super().__init__("Письмо недоступно в пределах ограничений.", 4)
+        self.reason = reason
+
 
 def peek(client, uid, section, limit, *, draft=False):
     fields = f"(UID FLAGS RFC822.SIZE BODY.PEEK[{section}]<0.{limit + 1}>)"
@@ -222,7 +226,7 @@ def peek(client, uid, section, limit, *, draft=False):
     expect(b"\\deleted" not in flags)
     size = field(rb"\bRFC822\.SIZE\s+([0-9]{1,12})\b")
     if len(raw) > limit:
-        raise Skipped("Превышен размер.", 4)
+        raise Skipped("headers_too_large" if section else "message_too_large")
     expect(section or len(raw) == int(size))
     return raw, int(size), b"\\seen" in flags
 
@@ -236,11 +240,13 @@ def metadata(client, profile, name, parts, *, large_headers=False):
         HEADER_LIMIT,
     )
     maximum = profile["policy"].get("max_message_bytes", 50 << 20)
-    if not 0 < size <= maximum or (
+    if size == 0:
+        raise Skipped("invalid_size")
+    if size > maximum or (
         size > HISTORY_MAX
         and not (large_headers and profile["policy"].get("allow_large_headers"))
     ):
-        raise Skipped("Превышен размер.", 4)
+        raise Skipped("message_too_large")
     expect(head.endswith(b"\r\n\r\n") or head == b"\r\n")
     try:
         msg = parse_headers(head)
@@ -264,8 +270,9 @@ def metadata(client, profile, name, parts, *, large_headers=False):
         LookupError,
         RecursionError,
         IndexError,
+        MessageError,
     ):
-        raise Skipped("Не удалось разобрать заголовок.", 4) from None
+        raise Skipped("header_parse_error") from None
 
 
 def slices(since, before):
@@ -430,7 +437,9 @@ def search(
                         counts["invalid_from"] += 1
                     else:
                         counts["missing_from"] += 1
-            except Skipped:
+            except Skipped as exc:
+                if diagnostics:
+                    counts[exc.reason] = counts.get(exc.reason, 0) + 1
                 out["errors"].append("Не удалось проверить письмо в пределах лимитов.")
         if long_period:
             if not remaining and part + 1 < len(intervals):
