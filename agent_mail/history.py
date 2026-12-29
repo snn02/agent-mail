@@ -109,13 +109,19 @@ def session(profile, out, key="messages", *, checkpoint=None):
             yield client
     except (OSError, imaplib.IMAP4.error, Problem) as exc:
         if checkpoint and isinstance(exc, (OSError, imaplib.IMAP4.abort)):
+            if checkpoint.get("complete"):
+                # The page, including its next position, was finalized before LOGOUT.
+                out["errors"].append(
+                    "Страница обработана. Связь прервалась при закрытии сеанса."
+                )
+                return
             if (
                 not out[key]
                 and not out["errors"]
                 and not any(out.get("diagnostics", {}).values())
             ):
-                raise Interrupted(checkpoint[0]) from None
-            out.update(cursor=checkpoint[0], more=True)
+                raise Interrupted(checkpoint["cursor"]) from None
+            out.update(cursor=checkpoint["cursor"], more=True)
             out["errors"].append("Поиск прерван. Продолжение только по явной команде.")
             return
         if not out[key]:
@@ -422,7 +428,7 @@ def search(
     if diagnostics:
         counts = {"missing_from": 0, "invalid_from": 0, "different_from": 0}
         out["diagnostics"] = counts
-    checkpoint = []
+    checkpoint = {}
     with session(profile, out, checkpoint=checkpoint) as client:
         validity = examine(client, folder)
         if cursor and paged:
@@ -440,7 +446,7 @@ def search(
             )
 
         if resumable and high:
-            checkpoint.append(page_cursor(high))
+            checkpoint["cursor"] = page_cursor(high)
         width = SERVER_WINDOW if fast_from else WINDOW
         low = max(1, high - width + 1)
         remaining = low - 1
@@ -454,7 +460,7 @@ def search(
                 remaining = uid
                 break
             if resumable:
-                checkpoint[0] = page_cursor(uid)
+                checkpoint["cursor"] = page_cursor(uid)
             try:
                 if fast_from:
                     # Recheck the date and flags independently of the FROM index.
@@ -482,7 +488,6 @@ def search(
                 if diagnostics:
                     counts[exc.reason] = counts.get(exc.reason, 0) + 1
                 out["errors"].append("Не удалось проверить письмо в пределах лимитов.")
-        checkpoint.clear()
         if paged:
             if not remaining and part + 1 < len(intervals):
                 part += 1
@@ -495,6 +500,8 @@ def search(
             out["cursor"] = reference(
                 profile, name, folder, validity, remaining, since, before, filters
             )
+        if resumable:
+            checkpoint["complete"] = True
     return out
 
 

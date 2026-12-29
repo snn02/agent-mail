@@ -541,3 +541,53 @@ class Search(unittest.TestCase):
         self.assertFalse(self.search(cursor=legacy, limit=1)["more"])
         self.session.select.side_effect = OSError("private")
         self.resumable(4)
+
+    def test_disconnect_on_logout(self):
+        import imaplib
+
+        for latest in (None, b"Malformed\r\n\r\n", self.message("late")):
+            with self.subTest(empty=latest is None):
+                self.fake({1: self.message("early")})
+                self.dates = {1: "2024-01-01"}
+                if latest is not None:
+                    self.dates[2] = "2025-01-01"
+                    self.high = 2
+                    self.items[2] = latest
+                self.dated()
+                exit_session = self.imap.return_value.__exit__
+                exit_session.side_effect = imaplib.IMAP4.abort("hidden-test-value")
+
+                def page(**changes):
+                    return self.call(
+                        "search",
+                        "--config",
+                        "-",
+                        "--long-period",
+                        "--resumable",
+                        "--diagnostics",
+                        expected=6,
+                        data=self.rule | self.span | changes,
+                    )
+
+                first = page()
+                self.assertTrue(first["more"] and first["cursor"])
+                self.assertEqual(
+                    len(first["messages"]),
+                    int(2 in self.items and latest != b"Malformed\r\n\r\n"),
+                )
+                if latest == b"Malformed\r\n\r\n":
+                    self.assertEqual(first["diagnostics"]["header_parse_error"], 1)
+                    self.assertEqual(len(first["errors"]), 2)
+                self.session.uid.reset_mock()
+                last = page(cursor=first["cursor"])
+                self.assertEqual([r["subject"] for r in last["messages"]], ["early"])
+                self.assertFalse(last["more"] or last["cursor"])
+                self.assertEqual(
+                    [
+                        c.args[1]
+                        for c in self.session.uid.call_args_list
+                        if c.args[0] == "fetch"
+                    ],
+                    ["1"],
+                )
+                exit_session.side_effect = None
