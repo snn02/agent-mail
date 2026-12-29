@@ -92,3 +92,46 @@ class Recipient(unittest.TestCase):
         out = self.search(expected=6, to=self.target)
         self.assertEqual(len(out["messages"]), 1)
         self.assertEqual(len(out["errors"]), 1)
+
+    def test_explicit_copies(self):
+        addr = self.target
+        self.fake(
+            {
+                1: self.sample("Cc: " + addr),
+                2: self.sample("To: " + addr + "\r\nCc: " + addr),
+                3: self.sample("To: " + addr + "\r\nCc: hidden-test-value@example.org"),
+                4: self.sample("Bcc: " + addr),
+            }
+        )
+        self.assertEqual(len(self.search(to=addr, include_cc=False)["messages"]), 2)
+        self.assertIn("IN-REPLY-TO TO)]", self.session.uid.call_args.args[2])
+        rows = self.search(to=addr, include_cc=True)["messages"]
+        self.assertEqual([r["matched_recipient"] for r in rows], ["to", "both", "cc"])
+        self.assertIn(
+            "IN-REPLY-TO TO CC)]<0.16385>", self.session.uid.call_args.args[2]
+        )
+        self.assertNotIn(addr, str(rows))
+        self.assertFalse(self.bodies)
+
+    def test_ambiguous_copy(self):
+        self.fake(
+            {
+                1: self.sample(
+                    "To: " + self.target + "\r\nCc: bad\r\nCc: " + self.target
+                ),
+                2: self.sample("To: list: a@example.org;\r\nCc: " + self.target),
+            }
+        )
+        result = self.search(expected=6, to=self.target, include_cc=True)
+        self.assertEqual(len(result["errors"]), 2)
+        self.assertFalse(result["messages"])
+
+    def test_copy_validation(self):
+        self.fake()
+        for value in (True, False):
+            self.search(expected=2, include_cc=value)
+        for value in (1, "yes", [], None):
+            self.search(expected=2, to=self.target, include_cc=value)
+        self.search(expected=2, to=self.target, include_cc=True, folder="Sent")
+        self.password.assert_not_called()
+        self.imap.assert_not_called()
