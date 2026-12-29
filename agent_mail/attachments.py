@@ -5,11 +5,12 @@ import ctypes
 from contextlib import ExitStack
 import hashlib
 import os
+import quopri
 import re
 import stat
 import tempfile
 from email import policy
-from email.errors import MessageError
+from email.errors import MessageError, InvalidHeaderDefect
 from email.parser import BytesParser
 from pathlib import Path, PureWindowsPath
 
@@ -171,6 +172,73 @@ def check_segments(params, field):
     validate(indices and sorted(indices) == list(range(len(indices))))
 
 
+# Some senders put encoded words in a quoted MIME parameter. Validate a
+# deliberately narrow grammar independently of the email parser's recovery.
+WORD = re.compile(
+    r"=\?(utf-8|windows-1251|cp1251)\?([bq])\?([!-~]+?)\?=", re.I | re.ASCII
+)
+
+
+def legacy_name(value):
+    validate(len(value) <= 2048 and value.isascii())
+    pieces = []
+    pos = 0
+    charset = None
+    while pos < len(value):
+        m = WORD.match(value, pos)
+        validate(m and len(pieces) < 24)
+        encoding, mode, payload = m.groups()
+        encoding = encoding.lower()
+        validate(charset in (None, encoding))
+        charset = encoding
+        if mode.lower() == "b":
+            data = base64.b64decode(payload, validate=True)
+            validate(base64.b64encode(data).decode("ascii") == payload)
+        else:
+            validate(
+                "?" not in payload and not re.search(r"=(?![a-fA-F0-9]{2})", payload)
+            )
+            data = quopri.decodestring(payload.encode("ascii"), header=True)
+        pieces.append(data.decode(encoding, "strict"))
+        pos = m.end()
+        if pos == len(value):
+            break
+        if re.fullmatch(r"\.[a-zA-Z0-9]{1,16}", value[pos:]):
+            pieces.append(value[pos:])
+            break
+        gap = re.compile(r"[ \t]+").match(value, pos)
+        validate(gap and gap.end() < len(value))
+        pos = gap.end()
+    result = "".join(pieces)
+    validate(filename_ok(result) and "\ufffd" not in result and "=?" not in result)
+    return result
+
+
+def check_legacy(part, key, header):
+    field = {"Content-Disposition": "filename", "Content-Type": "name"}.get(key)
+    validate(field and part.get_content_disposition() == "attachment")
+    validate(
+        all(
+            isinstance(d, InvalidHeaderDefect)
+            and str(d)
+            in {
+                "encoded word inside quoted string",
+                "missing trailing whitespace after encoded-word",
+            }
+            for d in header.defects
+        )
+    )
+    params = wire_parameters(part, key)
+    found = None
+    for name, (quoted, token) in params.items():
+        if name == field:
+            validate(quoted)
+            found = legacy_name(quoted)
+        else:
+            validate("=?" not in (quoted or token or ""))
+    validate(found and found == header.params.get(field))
+
+
 def check_headers(part):
     for key in ("Content-Disposition", "Content-Type", "Content-Transfer-Encoding"):
         values = part.get_all(key, [])
@@ -178,7 +246,8 @@ def check_headers(part):
         if not values:
             continue
         header = values[0]
-        validate(not header.defects)
+        if header.defects:
+            check_legacy(part, key, header)
         if key == "Content-Transfer-Encoding":
             continue
         # The mapping alone loses duplicate parameters that differ only by case.
