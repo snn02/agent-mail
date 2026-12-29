@@ -336,3 +336,34 @@ class Summary(unittest.TestCase):
                 server_filter=True,
             ),
         )
+
+    def test_wire_bad_capability_after_valid_page(self):
+        import io
+        from test_protocol import Wire
+
+        class Page(Wire):
+            def send(self, data):
+                tag, cmd = data.rstrip().split(b" ", 1)
+                if self.mode == "broken" and cmd == b"CAPABILITY":
+                    self.stream = io.BytesIO(
+                        b"* CAPABILITY IMAP4rev1 \xff\r\n" + tag + b" OK done\r\n"
+                    )
+                elif cmd.startswith(b"UID SEARCH "):
+                    self.stream = io.BytesIO(
+                        b"* SEARCH 1 7\r\n" + tag + b" OK done\r\n"
+                    )
+                else:
+                    super().send(data)
+
+        self.fake()
+
+        def connect(*args, **kwargs):
+            return Page("normal" if self.imap.call_count == 1 else "broken")
+
+        self.imap.side_effect = connect
+        result = self.summary("--pages", "8", limit=1, expected=6)
+        self.assertEqual(
+            (result["matched"], result["pages"], result["stop"]), (1, 1, "failure")
+        )
+        self.assertEqual(self.imap.call_count, 2)
+        self.summary(expected=1)

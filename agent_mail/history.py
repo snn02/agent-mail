@@ -588,7 +588,9 @@ def summary(profile, name, path, *, pages, fast_from, fast_to, **options):
             )
         else:
             stop = "budget"
-    except (OSError, imaplib.IMAP4.error, Problem):
+    except Exception:
+        # Even a malformed protocol response (e.g. non-ASCII CAPABILITY)
+        # must preserve prior counts. Before any result keep the CLI error code.
         if not tally:
             raise
         stop = "failure"
