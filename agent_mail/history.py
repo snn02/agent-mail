@@ -266,7 +266,39 @@ def metadata(client, profile, name, parts):
         raise Skipped("Не удалось разобрать заголовок.", 4) from None
 
 
-def search(profile, name, path, *, diagnostics=False, fast_from=False):
+def slices(since, before):
+    # Newest interval first. Use ordinal arithmetic near date.min.
+    result = []
+    while before > since:
+        start = date.fromordinal(max(since.toordinal(), before.toordinal() - 366))
+        result.append((start, before))
+        before = start
+    return result
+
+
+def position(profile, name, folder, filters, validity, top, index, high):
+    fields = f"{validity}.{top}.{index}.{high}"
+    digest = scope(profile, name, "c2", fields, [folder, filters])
+    return f"c2.{fields}.{digest}"
+
+
+def restore_position(profile, name, folder, filters, cursor, count):
+    require(
+        len(cursor) <= 130
+        and re.fullmatch(r"c2\.(?:[0-9]{1,10}\.){4}[a-f0-9]{64}", cursor)
+    )
+    validity, top, index, high = map(int, cursor.split(".")[1:5])
+    require(1 <= validity <= MAX_UID and 1 <= high <= top < MAX_UID and index < count)
+    require(
+        position(profile, name, folder, filters, validity, top, index, high) == cursor,
+        "Позиция устарела. Начните новый поиск.",
+    )
+    return validity, top, index, high
+
+
+def search(
+    profile, name, path, *, diagnostics=False, fast_from=False, long_period=False
+):
     names = authorized_folders(profile)
     obj = read_json(path)
     require(
@@ -278,6 +310,10 @@ def search(profile, name, path, *, diagnostics=False, fast_from=False):
     limits = profile["policy"]
     obj.setdefault("limit", min(20, limits.get("limit", 100)))
     explicit = "since" in obj
+    require(
+        not long_period or (explicit and "before" in obj),
+        "Для --long-period нужны since и before.",
+    )
     if "before" not in obj:
         obj["before"] = str(
             min(limits.get("before", date.max), date.today() + timedelta(days=1))
@@ -294,17 +330,27 @@ def search(profile, name, path, *, diagnostics=False, fast_from=False):
             date.fromordinal(max(1, before.toordinal() - 30)),
         )
     )
-    if (before - since).days > 366:
-        # Never silently change an explicit bound.
-        raise Problem("Запросите период до 366 дней.")
-    period(profile, since, before)
+    require(
+        (before - since).days <= (3660 if long_period else 366),
+        "Слишком длинный период. До 366 дней или до 3660 с --long-period.",
+    )
+    intervals = slices(since, before)
+    for start, end in intervals:
+        period(profile, start, end)
     rule = config["filters"][0]
     require(not diagnostics or "from" in rule, "Для --diagnostics нужен фильтр from.")
     filters = [rule, config["limit"]]
     if fast_from:
         require("from" in rule, "Для --fast-from нужен точный from.")
         filters.append("fast-from")
-    if cursor:
+    part = 0
+    if long_period:
+        filters.extend(["long", str(since), str(before)])
+        if cursor:
+            previous, top, part, high = restore_position(
+                profile, name, folder, filters, cursor, len(intervals)
+            )
+    elif cursor:
         saved = resolve(profile, name, cursor, filters)
         require((saved[0], saved[3], saved[4]) == (folder, since, before))
     out = {
@@ -315,6 +361,9 @@ def search(profile, name, path, *, diagnostics=False, fast_from=False):
         "since": str(since),
         "before": str(before),
     }
+    since, before = intervals[part]
+    if long_period:
+        out["interval"] = {"since": str(since), "before": str(before)}
     if fast_from:
         out["selection"] = "server_from"
     if diagnostics:
@@ -322,11 +371,14 @@ def search(profile, name, path, *, diagnostics=False, fast_from=False):
         out["diagnostics"] = counts
     with session(profile, out) as client:
         validity = examine(client, folder)
-        if cursor:
+        if cursor and long_period:
+            check_validity(validity, previous)
+            expect(top < number(client, "UIDNEXT"))
+        elif cursor:
             check_validity(validity, saved[1])
             high = saved[2]
         else:
-            high = number(client, "UIDNEXT") - 1
+            top = high = number(client, "UIDNEXT") - 1
         width = SERVER_WINDOW if fast_from else WINDOW
         low = max(1, high - width + 1)
         remaining = low - 1
@@ -360,7 +412,16 @@ def search(profile, name, path, *, diagnostics=False, fast_from=False):
                         counts["missing_from"] += 1
             except Skipped:
                 out["errors"].append("Не удалось проверить письмо в пределах лимитов.")
-        if remaining:
+        if long_period:
+            if not remaining and part + 1 < len(intervals):
+                part += 1
+                remaining = top
+            if remaining:
+                out["more"] = True
+                out["cursor"] = position(
+                    profile, name, folder, filters, validity, top, part, remaining
+                )
+        elif remaining:
             out["more"] = True
             out["cursor"] = reference(
                 profile, name, folder, validity, remaining, since, before, filters

@@ -161,3 +161,104 @@ class Search(unittest.TestCase):
         ]
         self.fast(expected=4)
         self.assertFalse(self.bodies)
+
+    span = {"since": "2024-01-01", "before": "2026-01-01"}
+
+    def long(self, expected=0, **changes):
+        return self.call(
+            "search",
+            "--long-period",
+            "--config",
+            "-",
+            data=self.span | changes,
+            expected=expected,
+        )
+
+    def test_long_bounds(self):
+        self.fake(since="2024-01-01", before="2026-01-01")
+        for data in ({}, {"since": "2024-01-01"}, {"before": "2026-01-01"}):
+            self.call("search", "--long-period", "--config", "-", data=data, expected=2)
+        self.long(expected=2, since="2023-12-31")
+        self.long(expected=2, before="2026-01-02")
+        self.fake()
+        self.long(expected=2, since="2000-01-01")
+        self.search(expected=2, **self.span)
+        self.imap.assert_not_called()
+
+    def dated(self):
+        from datetime import date
+        from agent_mail.inbox import MONTHS
+
+        def day(value):
+            d, m, y = value.split("-")
+            return date(int(y), MONTHS.index(m) + 1, int(d))
+
+        def transport(command, *args):
+            if command == "search":
+                self.excluded = {
+                    i
+                    for i, d in self.dates.items()
+                    if not day(args[5]) <= date.fromisoformat(d) < day(args[7])
+                }
+            return self.transport(command, *args)
+
+        self.session.uid.side_effect = transport
+
+    def test_year_boundaries_and_new_mail(self):
+        self.dates = {
+            1: "2025-12-31",
+            2: "2024-12-31",
+            3: "2024-12-30",
+            4: "2024-02-29",
+            5: "2026-01-01",
+            6: "2024-01-01",
+        }
+        self.fake({i: self.message(str(i)) for i in self.dates})
+        self.dated()
+        baseline = []
+        for a, b in (("2024-12-31", "2026-01-01"), ("2024-01-01", "2024-12-31")):
+            baseline += self.search(since=a, before=b)["messages"]
+        page = self.long(limit=1)
+        rows = page["messages"]
+        self.items[7] = self.message("late")
+        self.high = 7
+        self.dates[7] = "2024-06-01"
+        while page["more"]:
+            page = self.long(cursor=page["cursor"], limit=1)
+            rows.extend(page["messages"])
+        self.assertEqual(rows, baseline)
+        self.assertEqual([r["subject"] for r in rows], ["2", "1", "6", "4", "3"])
+        self.assertFalse(self.bodies)
+        for row in rows:
+            self.assertEqual(
+                self.call("get", "--id", row["id"])["message"]["subject"],
+                row["subject"],
+            )
+
+    def test_empty_interval_and_permissions(self):
+        self.fake({1: self.message("early")})
+        self.dates = {1: "2024-02-29"}
+        self.dated()
+        data = self.span | self.rule
+
+        def page(expected=0):
+            return self.call(
+                "search",
+                "--fast-from",
+                "--long-period",
+                "--config",
+                "-",
+                data=data,
+                expected=expected,
+            )
+
+        result = page()
+        self.assertTrue(result["more"])
+        self.assertFalse(result["messages"])
+        data["cursor"] = result["cursor"]
+        self.assertEqual(len(page()["messages"]), 1)
+        self.imap.reset_mock()
+        self.long(expected=2, **data)
+        self.use_profile(policy={"allow_history": True, "limit": 25})
+        page(2)
+        self.imap.assert_not_called()
