@@ -300,9 +300,19 @@ def exercise(base, package, previous, old_version, pwsh, unsupported):
         require(run(folder, "--version") == "agent-mail " + expected, "Wrong version")
         require("send" in run(folder, "--help"), "Invalid help")
         if expected == version:
+            help_text = run(folder, "search", "--help")
             require(
-                "--diagnostics" in run(folder, "search", "--help"),
-                "Missing search diagnostics",
+                all(
+                    option in help_text
+                    for option in (
+                        "--diagnostics",
+                        "--long-period",
+                        "--fast-from",
+                        "--resumable",
+                        "--large-headers",
+                    )
+                ),
+                "Missing search options",
             )
         draft = Path("examples/draft.json").read_bytes()
         reply = json.loads(
@@ -508,8 +518,57 @@ def exercise(base, package, previous, old_version, pwsh, unsupported):
     download_data["policy"]["allow_attachments"] = True
     download_bytes = json.dumps(download_data).encode()
     download.write_bytes(download_bytes)
+    large = profile.with_name("large.json")
+    large_data = json.loads(archive_bytes)
+    large_data["policy"]["allow_large_headers"] = True
+    large_bytes = json.dumps(large_data).encode()
+    large.write_bytes(large_bytes)
     for expected in (version, old_version):
         folder = check(expected)
+        probe = subprocess.run(
+            [
+                str(folder / "agent-mail.cmd"),
+                "doctor",
+                "--account",
+                "large",
+                "--history",
+            ],
+            capture_output=True,
+            timeout=30,
+            cwd=base,
+            env=env,
+        )
+        if expected == version:
+            require(
+                probe.returncode == 0 and json.loads(probe.stdout)["history"],
+                "History unavailable",
+            )
+        else:
+            require(
+                probe.returncode == 2 and not probe.stdout,
+                "Old client accepted new policy",
+            )
+            disabled = profile.with_name("disabled.json")
+            large_data["policy"]["allow_large_headers"] = False
+            disabled.write_bytes(json.dumps(large_data).encode())
+            denied = subprocess.run(
+                [
+                    str(folder / "agent-mail.cmd"),
+                    "doctor",
+                    "--account",
+                    "disabled",
+                    "--history",
+                ],
+                capture_output=True,
+                timeout=30,
+                cwd=base,
+                env=env,
+            )
+            require(
+                denied.returncode == 2 and not denied.stdout,
+                "Old client accepted disabled new policy",
+            )
+        require(large.read_bytes() == large_bytes, "Large message policy changed")
         for profile_name, allowed, raw in (
             ("download", True, False),
             ("history", False, False),

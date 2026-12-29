@@ -363,3 +363,38 @@ class GuideTests(unittest.TestCase):
             for cmd in commands:
                 self.assertIn(cmd, lines)
             self.assertFalse(any("--confirm" in line for line in lines))
+
+    def test_long_example_in_two_projects(self):
+        text = (GUIDE / "safety.md").read_text("utf8")
+        match = re.search(
+            r"^'(\{.*\})' \| & \$mail search --account support --config - --long-period$",
+            text,
+            re.M,
+        )
+        self.assertIsNotNone(match)
+        request = json.loads(match[1])
+        self.assertEqual(
+            request,
+            {
+                "folder": "Support",
+                "since": "2024-01-01",
+                "before": "2026-01-01",
+                "from": "user@example.org",
+            },
+        )
+        session = self.imap.return_value.__enter__.return_value
+        session.login.return_value = ("OK", [b"ok"])
+        session.select.return_value = ("OK", [b"1"])
+        session.response.side_effect = lambda key: (key, [b"2"])
+        session.uid.return_value = ("OK", [b""])
+        for project in (self.first, self.second):
+            os.chdir(project)
+            args = ("search", "support", "--config", "-", "--long-period")
+            first = self.call(*args, data=request)
+            self.assertTrue(first["more"])
+            second = self.call(*args, data=request | {"cursor": first["cursor"]})
+            self.assertFalse(second["more"])
+            self.assertEqual(first["interval"]["since"], second["interval"]["before"])
+        self.assertEqual(session.uid.call_count, 4)
+        self.assertTrue(all(c.args[0] == "search" for c in session.uid.call_args_list))
+        self.smtp.assert_not_called()
