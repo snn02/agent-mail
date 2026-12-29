@@ -21,9 +21,9 @@ def require(condition, reason):
 
 
 BASELINE = (
-    "v1.11.1",
+    "v1.12.0",
     "agent-mail-windows-x64.zip",
-    "b7eaa1ce500967a0c698f04248b74e16805d266b828ef362c0fedfd9b6c8fee5",
+    "9583e0902f7cb5df0e1606445253b3822724ec26038f97ad110aad30abbeb416",
 )
 
 PRE_DRAFTS = (
