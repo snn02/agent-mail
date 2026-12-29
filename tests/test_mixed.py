@@ -42,12 +42,6 @@ class MixedWire(test_create.AppendWire):
                 raise AssertionError("Unexpected search bounds")
         elif cmd.startswith(b"UID FETCH "):
             uid = int(cmd.split()[2])
-            assert uid in range(3, 8) and b"BODY.PEEK[" in cmd
-            section = cmd.split(b"BODY.PEEK[")[1].split(b"]")[0]
-            self.fetched.append((uid, bool(section)))
-            if self.scenario == "refuse":
-                self.stream = io.BytesIO(tag + b" NO sensitive\r\n")
-                return
             sender = test_sender.QUOTED
             if uid == 4 and self.scenario != "two":
                 sender = "other@example.org"
@@ -63,6 +57,24 @@ class MixedWire(test_create.AppendWire):
             mid = "stub" if uid == 7 else str(uid)
             hdr = f"From: {sender}\r\nSubject: {subject}\r\nMessage-ID: <{mid}@example.org>\r\n\r\n".encode()
             full = hdr + b"Mail text\r\n"
+            section = (
+                b"HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO)"
+            )
+            header = b"UID FETCH %d (UID FLAGS RFC822.SIZE BODY.PEEK[%s]<0.16385>)" % (
+                uid,
+                section,
+            )
+            body = b"UID FETCH 7 (UID FLAGS RFC822.SIZE BODY.PEEK[]<0.%d>)" % (
+                len(full) + 1
+            )
+            if self.scenario == "reply" and uid == 7 and cmd == body:
+                section = b""
+            elif uid not in range(3, 8) or cmd != header:
+                raise AssertionError("Unexpected FETCH")
+            self.fetched.append((uid, bool(section)))
+            if self.scenario == "refuse":
+                self.stream = io.BytesIO(tag + b" NO sensitive\r\n")
+                return
             literal = hdr if section else full
             size = 3 << 20 if uid == 6 and self.scenario == "large" else len(full)
             payload = (
@@ -115,6 +127,22 @@ class MixedTest(unittest.TestCase):
         self.assertFalse(any(w.received for w in self.sessions))
         return result
 
+    def test_reject_unexpected_fetch(self):
+        wire = MixedWire("one")
+        for part in (
+            b"TEXT",
+            b"1",
+            b"",
+            b"HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO)]<0.16385> BODY.PEEK[",
+        ):
+            with self.assertRaisesRegex(AssertionError, "Unexpected FETCH"):
+                wire.send(
+                    b"T UID FETCH 7 (UID FLAGS RFC822.SIZE BODY.PEEK["
+                    + part
+                    + b"]<0.16385>)\r\n"
+                )
+        self.assertFalse(wire.fetched)
+
     def test_partial(self):
         for scenario, count in (("zero", 0), ("one", 1), ("two", 2)):
             result = self.find(scenario)
@@ -145,6 +173,7 @@ class MixedTest(unittest.TestCase):
         row = page["messages"][0]
         self.assertTrue(row["seen"])
         data = self.data | {"id": row["id"]}
+        self.scenario = "reply"
         view = self.draft("preview", data)
         self.assertEqual(view["to"], self.data["to"])
         req = data | {"confirmation": view["confirmation"]}
