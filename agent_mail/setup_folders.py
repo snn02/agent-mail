@@ -128,6 +128,11 @@ def plan(original, items, action):
         if settings.effective_mode(original) == "read-only":
             result["mode"] = "drafts"
     policy["allow_history"] = True
+    if settings.can_attach(result) and not settings.can_attach(original):
+        choose(
+            "1 — разрешить также скачивание вложений. Это право уже задано в профиле и включится вместе с историей.",
+            1,
+        )
     require(
         len(names) <= 8,
         "Для истории допустимо до восьми папок. Выберите более узкий профиль.",
@@ -166,6 +171,13 @@ def describe(raw):
         + ". Выдача оригиналов — "
         + ("да" if settings.can_raw(obj) else "нет")
     )
+
+    tell(
+        "Скачивание вложений из истории — "
+        + ("да" if settings.can_attach(obj) else "нет")
+    )
+    if settings.can_raw(obj):
+        tell(settings.RAW_WARNING)
 
 
 def probe(client, items, result):
@@ -318,6 +330,7 @@ def wizard(name, restore):
                 original.get("policy", {}).get(k) == proposed.get("policy", {}).get(k)
                 for k in (
                     "allow_raw_messages",
+                    "allow_attachments",
                     "since",
                     "before",
                     "limit",

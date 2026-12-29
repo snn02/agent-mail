@@ -397,11 +397,16 @@ def read_text(client, uid, row):
     )
 
 
-def selected(client, profile, name, parts):
+def selected_metadata(client, profile, name, parts):
     folder, validity, uid, since, before = parts
     check_validity(examine(client, folder), validity)
     expect(candidates(client, uid, uid, since, before) == [uid])
-    row, head = metadata(client, profile, name, parts)
+    return metadata(client, profile, name, parts)
+
+
+def selected(client, profile, name, parts):
+    uid = parts[2]
+    row, head = selected_metadata(client, profile, name, parts)
     read_text(client, uid, row)
     return row, head
 

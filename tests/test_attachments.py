@@ -1,0 +1,229 @@
+import hashlib
+import itertools
+import os
+import unittest
+from email.message import EmailMessage
+from email.policy import SMTP
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
+from zipfile import ZipFile
+
+import test_history
+from agent_mail import attachments
+from agent_mail.settings import Problem
+
+NAME = "Отчёт за май.zip"
+OUTPUT = "проект 2/мой отчёт.zip"
+
+
+def report():
+    buf = BytesIO()
+    with ZipFile(buf, "w") as archive:
+        archive.writestr("data", bytes(range(256)))
+    return buf.getvalue()
+
+
+def email(names):
+    msg = EmailMessage(policy=SMTP)
+    msg["From"] = "demo@example.org"
+    msg["Subject"] = "report"
+    msg.set_content("private")
+    for n in names:
+        msg.add_attachment(
+            report() if n == NAME else b"other",
+            maintype="application",
+            subtype="zip",
+            filename=n,
+        )
+    return msg
+
+
+class AttachmentTests(unittest.TestCase):
+    fixture = test_history.HistoryCLI
+    setUp = fixture.setUp
+    tearDown = fixture.tearDown
+    call = fixture.call
+    use_profile = fixture.use_profile
+    fake = fixture.fake
+    search = fixture.search
+    transport = fixture.transport
+
+    def init(self, names=(NAME,), **policy):
+        self.msg = email(names)
+        raw = self.msg.as_bytes()
+        self.fake({1: raw, 2: raw}, allow_attachments=True, **policy)
+        self.rows = self.search()["messages"]
+        self.key = self.rows[0]["id"]
+        self.imap.reset_mock()
+
+    def save(self, code=0, name=NAME, path=OUTPUT, key=None):
+        return self.call(
+            "attachment",
+            "--id",
+            key or self.key,
+            "--name",
+            name,
+            "--out",
+            path,
+            expected=code,
+        )
+
+    def test_roundtrip(self):
+        for raw in (False, True):
+            self.init(("other.bin", NAME), allow_raw_messages=raw)
+            self.assertEqual([r["seen"] for r in self.rows], [True, False])
+            for row in self.rows:
+                expected = self.msg.get_payload(2).get_payload(decode=True)
+                self.assertEqual(
+                    self.save(key=row["id"]),
+                    {
+                        "size": len(expected),
+                        "sha256": hashlib.sha256(expected).hexdigest(),
+                    },
+                )
+                self.assertEqual(Path(OUTPUT).read_bytes(), expected)
+                Path(OUTPUT).unlink()
+            self.assertEqual(self.bodies, [2, 1])
+            self.assertEqual(self.search()["messages"], self.rows)
+            self.assertFalse(list(self.path.parents[1].glob("*.sqlite3")))
+
+    def test_rights(self):
+        self.init()
+        for h, a, r in itertools.product((False, True), repeat=3):
+            self.use_profile(
+                policy={
+                    "allow_history": h,
+                    "allow_attachments": a,
+                    "allow_raw_messages": r,
+                }
+            )
+            result = self.call("doctor", "--attachments")
+            self.assertEqual(result["raw"], r)
+            self.assertEqual("warning" in result, r)
+            self.assertEqual(result["attachments"], h and a)
+            if not (h and a):
+                self.save(2)
+        for invalid in ("yes", 1, None, []):
+            self.use_profile(policy={"allow_attachments": invalid})
+            self.call("doctor", "--attachments", expected=2)
+        self.use_profile(policy={"allow_history": True, "allow_raw_messages": True})
+        self.save(2)
+        self.imap.assert_not_called()
+
+    def test_recheck(self):
+        self.init()
+        self.save(2, key="c" + self.key[1:])
+        self.use_profile(
+            policy={
+                "allow_history": True,
+                "allow_attachments": True,
+                "allowed_read_folders": ["Other"],
+            }
+        )
+        self.save(2)
+        self.imap.assert_not_called()
+        self.init()
+        self.validity += 1
+        self.save(4)
+        self.validity -= 1
+        self.excluded.add(2)
+        self.save(4)
+        self.excluded.clear()
+        self.items[2] = OSError()
+        self.save(4)
+        self.assertFalse(self.bodies)
+        self.assertFalse(Path(OUTPUT).exists())
+
+    def test_names_and_encoding(self):
+        self.init()
+        self.save(4, name="отчёт за май.zip")
+        self.init((NAME, NAME))
+        self.save(4)
+        self.init()
+        self.msg.get_payload(1).set_payload("bm90 a valid encoding!")
+        self.items[2] = self.msg.as_bytes()
+        self.save(4)
+        self.init()
+        self.msg.get_payload(1).replace_header(
+            "Content-Disposition", 'inline; filename="pic.png"'
+        )
+        self.msg.add_attachment(email([NAME]))
+        self.items[2] = self.msg.as_bytes()
+        self.save(4)
+        self.save(4, name="pic.png")
+        self.assertFalse(Path(OUTPUT).exists())
+
+    def test_local_validation(self):
+        self.init()
+        for bad in (
+            "..",
+            "../test",
+            "x/../../file",
+            str(Path.cwd() / "abs"),
+            r"\\example.test\share\x",
+            "file:stream",
+            "CON.txt",
+            "LPT².bin",
+            "dir/",
+            "a.",
+            r"\\?\C:\file",
+            "bad\nname",
+            "*.zip",
+        ):
+            self.save(2, path=bad)
+        self.save(2, name="../evil")
+        self.save(1, path="missing/file")
+        Path(OUTPUT).write_bytes(b"old")
+        self.save(2)
+        self.assertEqual(Path(OUTPUT).read_bytes(), b"old")
+        self.imap.assert_not_called()
+
+    def test_reparse_parent(self):
+        self.init()
+        info = self.other.lstat()
+        from types import SimpleNamespace
+
+        original = Path.lstat
+
+        def redirected(path):
+            if path == self.other:
+                return SimpleNamespace(st_mode=info.st_mode, st_file_attributes=1024)
+            return original(path)
+
+        with patch.object(Path, "lstat", redirected):
+            self.save(2)
+        self.imap.assert_not_called()
+
+    def test_failed_write(self):
+        self.init()
+        with patch("agent_mail.attachments.os.fsync", side_effect=OSError):
+            self.save(1)
+        self.assertEqual(list(self.other.iterdir()), [])
+
+    def test_race(self):
+        self.init()
+        fn = "rename" if os.name == "nt" else "link"
+        original = getattr(os, fn)
+
+        def compete(tmp, target):
+            target.write_bytes(b"existing")
+            original(tmp, target)
+
+        with patch.object(os, fn, side_effect=compete):
+            self.save(2)
+        self.assertEqual(Path(OUTPUT).read_bytes(), b"existing")
+        self.assertEqual(list(self.other.iterdir()), [Path(OUTPUT).absolute()])
+
+    def test_unsafe_mime(self):
+        for raw in [
+            email(["../report"]).as_bytes(),
+            email([NAME])
+            .as_bytes()
+            .replace(
+                b"Content-Disposition:",
+                b"Content-Disposition: attachment\r\nContent-Disposition:",
+            ),
+        ]:
+            with self.assertRaises(Problem):
+                attachments.extract(raw, NAME)

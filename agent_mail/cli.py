@@ -15,6 +15,8 @@ from .settings import (
     require,
     Problem,
     can_raw,
+    can_attach,
+    RAW_WARNING,
     can_history,
     can_draft,
     can_send,
@@ -42,6 +44,10 @@ def parse(argv):
         ("draft", "Проверить или сохранить ответ через IMAP без отправки"),
         ("doctor", "Показать локальные возможности профиля без сети и чтения пароля"),
         ("search", "Искать письма в истории в пределах политики"),
+        (
+            "attachment",
+            "Сохранить одно вложение в текущем проекте без изменения прочитанности",
+        ),
         ("get", "Прочитать текст письма из истории по id без изменения флагов"),
         ("thread", "Прочитать доступную часть цепочки по id из поиска"),
         (
@@ -98,6 +104,11 @@ def parse(argv):
             )
         if name == "doctor":
             p.add_argument(
+                "--attachments",
+                action="store_true",
+                help="показать право скачивания и предупредить о вложениях в оригиналах",
+            )
+            p.add_argument(
                 "--drafts",
                 action="store_true",
                 help="показать локальное разрешение серверного черновика",
@@ -109,7 +120,14 @@ def parse(argv):
             )
         if name in ("preview", "read"):
             p.add_argument("--config", help="файл JSON с фильтрами или - для stdin")
-        if name in ("get", "thread"):
+        if name == "attachment":
+            p.add_argument("--name", required=True, help="точное имя файла в письме")
+            p.add_argument(
+                "--out",
+                required=True,
+                help="новый файл относительно текущей папки проекта",
+            )
+        if name in ("get", "thread", "attachment"):
             p.add_argument(
                 "--id", required=True, help="идентификатор результата search"
             )
@@ -178,6 +196,10 @@ def run(args):
     profile = account(args.account, None if cmd in ("send", "doctor") else "imap")
     if cmd == "doctor":
         result = capabilities(profile)
+        if args.attachments:
+            result["attachments"] = can_attach(profile)
+            if can_raw(profile):
+                result["warning"] = RAW_WARNING
         if args.drafts:
             result["drafts"] = can_draft(profile)
         if args.history:
@@ -201,6 +223,10 @@ def run(args):
             raise Problem(
                 "Журнал черновиков недоступен. Проверьте состояние.", 1
             ) from None
+    elif cmd == "attachment":
+        from . import attachments
+
+        emit(attachments.run(profile, args))
     elif cmd == "get":
         emit(history.get(profile, args.account, args.id))
     elif cmd in ("folders", "search", "thread"):

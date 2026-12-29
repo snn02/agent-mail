@@ -93,6 +93,21 @@ class SetupTests(unittest.TestCase):
                 self.assertEqual(self.path.read_bytes(), old)
                 self.assertFalse(self.backup.exists())
 
+    def test_attachment_consent_and_raw_warning(self):
+        self.use_profile(
+            mode="read-only",
+            policy={"allow_attachments": True, "allow_raw_messages": True},
+        )
+        old = self.path.read_bytes()
+        self.assertEqual(self.execute("1\n1\n\n"), "cancelled")
+        self.assertIn(settings.RAW_WARNING, self.messages)
+        self.assertIn("разрешить также скачивание", self.messages)
+        self.assertEqual(self.path.read_bytes(), old)
+        self.assertEqual(self.execute("1\n1\n1\n1\nДА\n"), "saved")
+        self.assertTrue(settings.can_attach(settings.account("test")))
+        self.assertEqual(self.execute("ДА\n", True), "restored")
+        self.assertEqual(self.path.read_bytes(), old)
+
     def test_roundtrip(self):
         old = self.path.read_bytes()
         self.assertEqual(self.execute("3\n1\n1\nДА\n"), "saved")
