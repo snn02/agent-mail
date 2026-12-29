@@ -41,6 +41,16 @@ class BaselineTests(unittest.TestCase):
             )
             with self.assertRaises(SystemExit):
                 suites.run_suite("fixture", suite, runner)
+
+        class FailingCase(unittest.TestCase):
+            @unittest.expectedFailure
+            def runTest(self):
+                self.fail("fixture")
+
+        with self.assertRaises(SystemExit):
+            suites.run_suite(
+                "expected failure", unittest.TestSuite([FailingCase()]), runner
+            )
         suite = unittest.TestSuite([unittest.FunctionTestCase(lambda: None)])
         with patch.object(runner, "run", return_value=unittest.TestResult()):
             with self.assertRaises(SystemExit):

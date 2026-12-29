@@ -20,7 +20,12 @@ def run_suite(name, suite, runner):
     if not count:
         raise SystemExit(f"Empty suite: {name}")
     result = runner.run(suite)
-    if not result.wasSuccessful() or result.skipped or result.testsRun != count:
+    if (
+        not result.wasSuccessful()
+        or result.skipped
+        or result.expectedFailures
+        or result.testsRun != count
+    ):
         raise SystemExit(f"Incomplete or failed suite: {name}")
     print(f"{name}: {count} passed")
 
