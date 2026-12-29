@@ -350,3 +350,48 @@ class Search(unittest.TestCase):
                 if c.args[0] == "fetch"
             )
         )
+
+    def test_skip_reasons(self):
+        target = self.message("Report")
+        self.fake(
+            {
+                1: target,
+                2: target + b"x" * (2 << 20),
+                3: b"Subject: " + b"private" * 3000 + b"\r\n\r\n",
+                4: b"From: private@example.org\r\nmalformed\r\n\r\n",
+                5: target.replace(b"user@", b"private@"),
+            }
+        )
+        plain = self.search(expected=6, **self.rule)
+        out = self.call(
+            "search", "--config", "-", "--diagnostics", expected=6, data=self.rule
+        )
+        self.assertEqual(
+            out.pop("diagnostics"),
+            dict(
+                missing_from=0,
+                invalid_from=0,
+                different_from=1,
+                message_too_large=1,
+                headers_too_large=1,
+                header_parse_error=1,
+            ),
+        )
+        self.assertEqual(out, plain)
+        self.assertEqual(len(out["errors"]), 3)
+        self.assertNotIn("private", str(out))
+        self.assertFalse(self.bodies)
+        self.items[1] = OSError("private")
+        self.items[5] = target
+        page = self.call(
+            "search",
+            "--config",
+            "-",
+            "--diagnostics",
+            "--fast-from",
+            expected=6,
+            data=self.rule,
+        )
+        self.assertEqual(sum(page["diagnostics"].values()), 3)
+        self.assertNotIn("private", str(page))
+        self.assertFalse(self.bodies)

@@ -19,3 +19,5 @@
 | Подключить клиент к программе | [Справочник команд и форматов](CLI.md) · [Навык](skills/agent-mail/SKILL.md) |
 
 [Сборка](https://github.com/snn02/agent-mail/blob/main/docs/ci.md) · [Изменения](https://github.com/snn02/agent-mail/releases) · [Сообщить об уязвимости](https://github.com/snn02/agent-mail/security/advisories/new)
+
+[Как выяснить, почему поиск пропустил письма](docs/user-guide/safety.md#как-разобрать-пропуски)
