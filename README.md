@@ -15,7 +15,7 @@
 | Открыть агенту одну папку | [Папки и ограничения](docs/user-guide/folders.md) |
 | Выбрать права на чтение, черновики или отправку | [Профили и примеры JSON](docs/user-guide/profiles.md) |
 | Разобрать обращения или подготовить отчёт | [Восемь сценариев](docs/user-guide/scenarios.md) |
-| Разобраться с ошибкой или пустым списком | [Памятка](docs/user-guide/safety.md) |
+| Отличить пустой поиск за период от неполной выдачи и пропуска из-за From | [Диагностика поиска](docs/user-guide/safety.md#если-поиск-не-нашёл-письмо) |
 | Подключить клиент к программе | [Справочник команд и форматов](CLI.md) · [Навык](skills/agent-mail/SKILL.md) |
 
 [Сборка](https://github.com/snn02/agent-mail/blob/main/docs/ci.md) · [Изменения](https://github.com/snn02/agent-mail/releases) · [Сообщить об уязвимости](https://github.com/snn02/agent-mail/security/advisories/new)
