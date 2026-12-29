@@ -37,6 +37,7 @@ class ManualTest(unittest.TestCase):
         self.base = self.root / "agent-mail-pilot-v170"
         self.calls = []
         self.duplicate = False
+        self.overrides = {}
         self.lost = False
 
     def fake(self, runtime, root, *args, data):
@@ -58,15 +59,30 @@ class ManualTest(unittest.TestCase):
                 server_checked=False,
             )
         if action == "search":
+            self.assertIn("--diagnostics", args)
+            self.assertEqual(
+                pilot.date.fromisoformat(data["before"])
+                - pilot.date.fromisoformat(data["since"]),
+                pilot.timedelta(days=1),
+            )
             self.source = {
                 "folder": "AgentMailTest",
                 "subject": data["subject"],
                 "from": self.address,
             }
-            return dict(
-                errors=[],
-                more=False,
-                messages=[self.source | {"id": "test"}] * (2 if self.duplicate else 1),
+            return (
+                dict(
+                    errors=[],
+                    diagnostics={
+                        "missing_from": 0,
+                        "invalid_from": 0,
+                        "different_from": 1,
+                    },
+                    more=False,
+                    messages=[self.source | {"id": "test"}]
+                    * (2 if self.duplicate else 1),
+                )
+                | self.overrides
             )
         if action == "preview":
             return data | {
@@ -100,6 +116,20 @@ class ManualTest(unittest.TestCase):
                     (self.base / "agent-mail/accounts/pilot.json").exists()
                 )
                 self.assertEqual(json.loads(self.path.read_bytes()), self.profile)
+
+    def test_incomplete_or_ambiguous_search(self):
+        for result in (
+            {"more": True},
+            {"errors": ["missing"]},
+            {"messages": []},
+            {"diagnostics": {"missing_from": 1, "invalid_from": 0}},
+            {"diagnostics": {"missing_from": 0, "invalid_from": 1}},
+        ):
+            self.overrides = result
+            with self.assertRaises(ValueError):
+                self.trial("FIND", "VIEW")
+            self.assertNotIn("preview", self.calls)
+            self.assertNotIn("create", self.calls)
 
     def test_confirmations(self):
         self.trial("")
