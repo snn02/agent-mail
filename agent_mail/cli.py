@@ -139,6 +139,11 @@ def parse(argv):
             )
         if name == "search":
             p.add_argument(
+                "--long-period",
+                action="store_true",
+                help="до 3660 дней с явными since и before. Следуйте cursor пока more=true, включая пустые страницы",
+            )
+            p.add_argument(
                 "--fast-from",
                 action="store_true",
                 help="передать точный from серверу и перепроверить адрес локально. Совпадение не подтверждает личность и не задаёт получателя ответа. Сервер может пропустить письма. Для полной проверки ищите без этого флага",
@@ -255,6 +260,7 @@ def run(args):
                 args.config,
                 diagnostics=args.diagnostics,
                 fast_from=args.fast_from,
+                long_period=args.long_period,
             )
         else:
             output = history.thread(profile, args.account, args.id)
