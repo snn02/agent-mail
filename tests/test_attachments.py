@@ -322,6 +322,10 @@ class AttachmentTests(unittest.TestCase):
         self.init()
         for header in (
             "filename=report.zip; FILENAME=report.zip",
+            "filename=report.zip; filename*1=.txt",
+            "filename*0=report; filename*2=.zip",
+            r'filename="..\file.zip"',
+            "filename=report.zip\r\nContent-Type: application/zip; name=report; name*1=.zip",
             "filename=report.zip; filename*=utf-8''other.zip",
             "filename*=utf-8''..%5Cescape.zip",
             "filename*=utf-8''file%3Astream",

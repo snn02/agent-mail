@@ -133,6 +133,44 @@ def validate(condition):
         raise Problem(BAD, 4)
 
 
+# Inspect the wire form before trusting parameters merged by the MIME parser.
+PARAMETER = re.compile(
+    r';[ \t]*([a-z0-9_*-]+)[ \t]*=[ \t]*(?:"([^"\\]*)"|([^ \t;\\"]+))[ \t]*',
+    re.I | re.ASCII,
+)
+
+
+def wire_parameters(part, key):
+    raw = next(v for k, v in part.raw_items() if k.lower() == key.lower())
+    validate(len(raw) <= 8192 and raw.isascii())
+    text = re.sub(r"\r?\n(?=[ \t])", "", raw).strip(" \t")
+    pos = text.find(";")
+    validate(pos > 0 and "=?" not in text[:pos])
+    params = {}
+    while pos < len(text):
+        param = PARAMETER.match(text, pos)
+        validate(param)
+        name, quoted, token = param.groups()
+        name = name.lower()
+        validate(name not in params)
+        params[name] = (quoted, token)
+        pos = param.end()
+    return params
+
+
+def check_segments(params, field):
+    # Reject gaps, duplicate indices and filename= mixed with filename*1=.
+    names = [k for k in params if k == field or k.startswith(field + "*")]
+    if names in ([field], [field + "*"]):
+        return
+    indices = []
+    for name in names:
+        segment = re.fullmatch(field + r"\*(0|[1-9][0-9]{0,2})\*?", name)
+        validate(segment)
+        indices.append(int(segment[1]))
+    validate(indices and sorted(indices) == list(range(len(indices))))
+
+
 def check_headers(part):
     for key in ("Content-Disposition", "Content-Type", "Content-Transfer-Encoding"):
         values = part.get_all(key, [])
@@ -148,6 +186,7 @@ def check_headers(part):
         validate(len(keys) == len(set(keys)))
         attr = "filename" if key == "Content-Disposition" else "name"
         if attr in header.params and part.get_content_disposition() == "attachment":
+            check_segments(wire_parameters(part, key), attr)
             value = header.params[attr]
             # Do not silently strip whitespace, substitute invalid bytes or
             # reinterpret delimiters introduced by a decoder.
