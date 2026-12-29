@@ -88,6 +88,15 @@ def _quoted_display(value):
     return "".join(pieces)
 
 
+def parse_headers(data):
+    # HEADER.FIELDS contains no mbox envelope or body. Leftovers may hide
+    # another From even when the parser reports no defect.
+    msg = BytesParser(policy=policy.default).parsebytes(data, headersonly=True)
+    if msg.defects or msg.get_unixfrom() is not None or msg.get_payload():
+        raise ValueError
+    return msg
+
+
 def sender_address(msg):
     raw = [v for k, v in msg.raw_items() if k.lower() == "from"]
     if len(raw) != 1 or not raw[0] or raw[0].count("@") != 1:
@@ -218,9 +227,7 @@ def scan(client, profile, config, db, preview=False, raw=False):
             if head is None:
                 continue
             headers, size = head
-            msg = BytesParser(policy=policy.default).parsebytes(
-                headers, headersonly=True
-            )
+            msg = parse_headers(headers)
             sender = sender_address(msg)
             subject = str(msg.get("Subject", ""))
             found = [r["id"] for r in config["filters"] if matches(r, sender, subject)]

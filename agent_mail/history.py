@@ -4,7 +4,7 @@ from collections import Counter
 import imaplib
 from contextlib import contextmanager
 import unicodedata
-from .inbox import mailbox, checked, MONTHS, matches, sender_address
+from .inbox import mailbox, checked, MONTHS, matches, sender_address, parse_headers
 from email import policy
 from email.errors import MessageError
 from email.parser import BytesParser
@@ -235,8 +235,7 @@ def metadata(client, profile, name, parts):
         raise Skipped("Превышен размер.", 4)
     expect(head.endswith(b"\r\n\r\n") or head == b"\r\n")
     try:
-        msg = BytesParser(policy=policy.default).parsebytes(head, headersonly=True)
-        expect(not msg.defects)
+        msg = parse_headers(head)
         sender = sender_address(msg)
         row = {
             "id": reference(profile, name, *parts),

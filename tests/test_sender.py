@@ -24,6 +24,9 @@ GOOD = [
 BAD = [
     "",
     "broken@",
+    '"user"@example.org',
+    "user (comment)@example.org",
+    '"user@example.org" <user@example.org>',
     "user@example.org, b@example.org",
     "Team: user@example.org;",
     "user@example.org\r\nFrom: other@example.org",
@@ -49,6 +52,13 @@ BAD = [
 
 def replace_sender(data, value):
     return data.replace(b"From: user@example.org", b"From: " + value.encode())
+
+
+def incomplete():
+    valid = ("From: " + QUOTED).encode()
+    for bad in (b"Malformed\r\nFrom: other@example.org", b"From : other@example.org"):
+        yield b"Subject: Report\r\n" + valid + b"\r\n" + bad
+    yield b"From : other@example.org\r\n" + valid + b"\r\nSubject: Report"
 
 
 class SenderTest(unittest.TestCase):
@@ -78,6 +88,21 @@ class SearchTest(unittest.TestCase):
     message = staticmethod(test_history.HistoryCLI.message)
     tearDown = test_history.HistoryCLI.tearDown
 
+    def test_incomplete_history(self):
+        for raw in incomplete():
+            self.fake({1: raw + b"\r\n\r\nprivate"})
+            result = self.call(
+                "search",
+                "--config",
+                "-",
+                "--diagnostics",
+                data={"from": USER},
+                expected=6,
+            )
+            self.assertFalse(result["messages"])
+            self.assertTrue(result["errors"])
+            self.assertFalse(self.bodies)
+
     def test_only_exact(self):
         self.fake(
             {
@@ -99,6 +124,17 @@ class SearchTest(unittest.TestCase):
 class ReportTest(unittest.TestCase):
     setUp = test_contract.ContractTest.setUp
     call = test_contract.ContractTest.call
+
+    def test_incomplete_headers_do_not_fetch(self):
+        for raw in incomplete():
+            self.mail.raw = raw + b"\r\n\r\nprivate"
+            for cmd in ("preview", "read"):
+                result = self.call(
+                    cmd, "--config", "-", data={"from": USER}, expected=6
+                )
+                self.assertFalse(result["messages"])
+                self.assertTrue(result["errors"])
+            self.assertFalse(self.mail.body_calls)
 
     def test_daily_report(self):
         source = self.mail.raw.replace(
